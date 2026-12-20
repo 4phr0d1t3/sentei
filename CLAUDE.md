@@ -20,7 +20,7 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 - Rust: compila; pruebas, `clippy` y benchmarks pasan.
 - Swift: compila sin advertencias con Xcode 27.1 (workflow sin "upload", unos 5 minutos). **Todavía no se ha abierto en un iPhone**: falta probar todo el uso real.
 - TestFlight: firma y secretos listos; 1.0.0 (2) subida el 19 de diciembre de 2026.
-- El ícono (`ios/icon/sentei.svg`): tres cartas sobre crema, la verde (conservar) a la derecha, la roja (eliminar) a la izquierda y una gris en fila. `AppIcon-1024.png` se exporta de él, en RGB sin transparencia. Es un PNG plano: para el Liquid Glass real de iOS 26 hace falta un `.icon` de Icon Composer, que solo corre en Mac.
+- El ícono (`ios/icon/sentei.svg`): tres cartas sobre crema, la verde (conservar) a la derecha, la roja (eliminar) a la izquierda y una gris en fila. `ios/AppIcon.icon` son sus capas para el Liquid Glass de iOS 26 (un `icon.json` escrito a mano y un SVG por capa, sin sombras ni bordes: los pone iOS). `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia.
 - Las traducciones nuevas (todas menos las que vienen de Tally) no las ha revisado un nativo.
 
 ## Nombre
@@ -66,4 +66,4 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 3. Volver a revisar un mes ya terminado.
 4. Capturas de pantalla, videos largos y fotos parecidas.
 5. Espacio liberado: PhotoKit no da el tamaño de los archivos con un API público; buscar cómo.
-6. Ícono con capas para Liquid Glass (Icon Composer), textos de la App Store y publicación.
+6. Ver el ícono Liquid Glass en el iPhone y ajustarlo; textos de la App Store y publicación.

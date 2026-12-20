@@ -64,6 +64,9 @@ targets:
         buildPhase: resources
       - path: Resources/zh-Hans.lproj
         buildPhase: resources
+      # The icon: Icon Composer layers (Liquid Glass on iOS 26). Xcode makes
+      # the flat icon for earlier iOS from it.
+      - path: AppIcon.icon
       - path: Assets.xcassets
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources

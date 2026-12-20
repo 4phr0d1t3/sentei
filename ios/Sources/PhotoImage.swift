@@ -1,3 +1,4 @@
+import ImageIO
 import Photos
 import SwiftUI
 import UIKit
@@ -165,24 +166,118 @@ struct VideoBadge: View {
     let asset: PHAsset
 
     var body: some View {
-        if asset.mediaType == .video {
-            Label {
-                Text(Duration.seconds(asset.duration.rounded()).formatted(.time(pattern: .minuteSecond)))
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: "play.fill")
+        Group {
+            if asset.mediaType == .video {
+                Label {
+                    Text(Duration.seconds(asset.duration.rounded()).formatted(.time(pattern: .minuteSecond)))
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "play.fill")
+                }
+            } else if asset.isAnimated {
+                Text(verbatim: "GIF")
             }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.55), in: Capsule())
-            .padding(6)
         }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.55), in: Capsule())
+        .padding(6)
+    }
+}
+
+/// A GIF, moving over and over, as in Photos. Its still first frame shows
+/// while the file loads; the frames are made at the size shown, not the
+/// file's.
+struct AnimatedImage: View {
+    @Environment(\.displayScale) private var scale
+    let asset: PHAsset
+    let size: CGSize
+    let target: CGSize
+    @State private var animated: UIImage?
+
+    var body: some View {
+        PhotoImage(asset: asset, size: size, fill: false, target: target)
+            .overlay {
+                if let animated {
+                    MovingImage(image: animated)
+                        .frame(width: size.width, height: size.height)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: asset.localIdentifier) {
+                let options = PHImageRequestOptions()
+                options.isNetworkAccessAllowed = true
+                let data: Data? = await withCheckedContinuation { done in
+                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                        done.resume(returning: data)
+                    }
+                }
+                guard let data, !Task.isCancelled else { return }
+                let side = max(target.width, target.height) * scale
+                let image = await Task.detached(priority: .userInitiated) { Self.frames(of: data, side: side) }.value
+                if !Task.isCancelled { animated = image }
+            }
+            .onDisappear { animated = nil }
+    }
+
+    /// At most this much memory for one GIF's frames: the pages of the
+    /// marked ones keep a few at once.
+    private static let budget: CGFloat = 32 * 1024 * 1024
+
+    /// Every frame, no bigger than `side` (smaller if there are many), and
+    /// how long the whole takes.
+    private static func frames(of data: Data, side: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return nil }
+        let fits = (budget / (4 * CGFloat(count))).squareRoot()
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(min(side, fits), 64),
+        ] as CFDictionary
+        var images: [UIImage] = []
+        var duration: TimeInterval = 0
+        for i in 0..<count {
+            guard let frame = CGImageSourceCreateThumbnailAtIndex(source, i, options) else { continue }
+            images.append(UIImage(cgImage: frame))
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any]
+            let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+                ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+            // As browsers do: almost no delay means the usual one.
+            duration += delay < 0.02 ? 0.1 : delay
+        }
+        return images.isEmpty ? nil : UIImage.animatedImage(with: images, duration: duration)
+    }
+}
+
+/// The system's image view, which plays an animated image by itself.
+private struct MovingImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFit
+        // The size SwiftUI gives it, not the image's.
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        if view.image !== image { view.image = image }
     }
 }
 
 extension PHAsset {
+    /// A GIF or another moving image.
+    var isAnimated: Bool { mediaType == .image && playbackStyle == .imageAnimated }
+
     /// Its own shape, as big as it fits in `box`.
     func fitted(in box: CGSize) -> CGSize {
         let (w, h) = (CGFloat(max(pixelWidth, 1)), CGFloat(max(pixelHeight, 1)))

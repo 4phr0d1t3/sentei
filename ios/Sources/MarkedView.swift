@@ -150,11 +150,17 @@ struct MarkedPhotoView: View {
     /// One photo, whole, inside the same margins as the grid.
     private func page(_ asset: PHAsset) -> some View {
         GeometryReader { g in
-            PhotoImage(asset: asset, size: asset.fitted(in: g.size), fill: false, target: g.size)
-                .overlay(alignment: .bottomTrailing) { VideoBadge(asset: asset) }
-                .overlay(alignment: .bottomLeading) { FavoriteBadge(asset: asset) }
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-                .frame(width: g.size.width, height: g.size.height)
+            Group {
+                if asset.isAnimated {
+                    AnimatedImage(asset: asset, size: asset.fitted(in: g.size), target: g.size)
+                } else {
+                    PhotoImage(asset: asset, size: asset.fitted(in: g.size), fill: false, target: g.size)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) { VideoBadge(asset: asset) }
+            .overlay(alignment: .bottomLeading) { FavoriteBadge(asset: asset) }
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .frame(width: g.size.width, height: g.size.height)
         }
         .listEdges()
     }

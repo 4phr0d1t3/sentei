@@ -1176,6 +1176,9 @@ private struct PhotoCard: View {
                 VideoCard(asset: asset, size: asset.fitted(in: size), target: size)
                     // Above, clear of the player's own controls.
                     .overlay(alignment: .topTrailing) { VideoBadge(asset: asset).allowsHitTesting(false) }
+            } else if top && asset.isAnimated {
+                AnimatedImage(asset: asset, size: asset.fitted(in: size), target: size)
+                    .overlay(alignment: .bottomTrailing) { VideoBadge(asset: asset) }
             } else if top && asset.mediaSubtypes.contains(.photoLive) {
                 LiveCard(asset: asset, size: asset.fitted(in: size), target: size)
             } else {

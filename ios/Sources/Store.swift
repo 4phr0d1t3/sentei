@@ -151,10 +151,17 @@ final class Store {
         readCollections()
     }
 
+    /// Smoothly: cards and counts change in place, and marked photos kept
+    /// leave their place.
     private func show() {
-        months = library.months()
-        marked = assets(library.marked())
-        review = library.review()
+        let months = library.months()
+        let marked = assets(library.marked())
+        let review = library.review()
+        withAnimation(.snappy) {
+            self.months = months
+            self.marked = marked
+            self.review = review
+        }
     }
 
     /// The months in the order and with the filter chosen; the photos
@@ -276,8 +283,10 @@ final class Store {
                 }
                 let list = albums.map { PhotoSet.album($0.localIdentifier) }
                 DispatchQueue.main.async {
-                    self.collections = found
-                    self.albumList = list
+                    withAnimation(.snappy) {
+                        self.collections = found
+                        self.albumList = list
+                    }
                     self.readingCollections = false
                     if self.collectionsAgain {
                         self.collectionsAgain = false
@@ -543,7 +552,9 @@ final class Store {
         var new = prefs
         change(&new)
         run { try $0.setPrefs(prefs: new) }
-        prefs = library.prefs()
+        // What the order and filters show moves into place.
+        let saved = library.prefs()
+        withAnimation(.snappy) { prefs = saved }
     }
 
     func setLocked(_ on: Bool) {

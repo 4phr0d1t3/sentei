@@ -87,13 +87,7 @@ struct MonthsView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .toolbar {
             if !nav.rail {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        MonthsMenu()
-                    } label: {
-                        Label("Sort and filter", systemImage: "line.3.horizontal.decrease")
-                    }
-                }
+                ToolbarItemGroup(placement: .primaryAction) { MonthsButtons() }
             }
         }
         .confirmationDialog(
@@ -213,6 +207,7 @@ private struct GalleryProgress: View {
                     .foregroundStyle(.secondary)
             }
             .monospacedDigit()
+            .contentTransition(.numericText(value: part))
             ProgressView(value: part)
                 .tint(store.accent)
         }
@@ -221,26 +216,25 @@ private struct GalleryProgress: View {
     }
 }
 
-/// The months' order and filter, in the bar or in the Duo's column.
-struct MonthsMenu: View {
+/// The months' order and filter, as two switches in the bar: each fills
+/// when on.
+struct MonthsButtons: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        Picker(
-            "Sort by",
-            selection: Binding(get: { store.prefs.oldestFirst }, set: { on in store.setPrefs { $0.oldestFirst = on } })
-        ) {
-            Text("Newest first").tag(false)
-            Text("Oldest first").tag(true)
+        let oldest = store.prefs.oldestFirst
+        let pending = store.prefs.pendingMonths
+        Button {
+            store.setPrefs { $0.oldestFirst.toggle() }
+        } label: {
+            Label(oldest ? "Oldest first" : "Newest first", systemImage: oldest ? "arrow.up.arrow.down.circle.fill" : "arrow.up.arrow.down")
         }
-        .pickerStyle(.menu)
-        Picker(
-            "Show",
-            selection: Binding(get: { store.prefs.pendingMonths }, set: { on in store.setPrefs { $0.pendingMonths = on } })
-        ) {
-            Text("All months").tag(false)
-            Text("Months to review").tag(true)
+        .sensoryFeedback(.selection, trigger: oldest)
+        Button {
+            store.setPrefs { $0.pendingMonths.toggle() }
+        } label: {
+            Label(pending ? "Months to review" : "All months", systemImage: pending ? "eye.slash.circle.fill" : "eye")
         }
-        .pickerStyle(.menu)
+        .sensoryFeedback(.selection, trigger: pending)
     }
 }

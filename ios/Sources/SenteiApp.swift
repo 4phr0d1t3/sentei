@@ -1,4 +1,5 @@
 import SwiftUI
+import TipKit
 
 /// The one `Store`. Opened once, on first use.
 enum Shared {
@@ -9,6 +10,11 @@ enum Shared {
 struct SenteiApp: App {
     @State private var opened = Shared.opened
     @Environment(\.scenePhase) private var phase
+
+    init() {
+        // Tips are shown once; iOS keeps which on the iPhone.
+        try? Tips.configure()
+    }
 
     var body: some Scene {
         WindowGroup {

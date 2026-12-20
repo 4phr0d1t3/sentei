@@ -289,11 +289,24 @@ struct Rail: View {
                 RoundMenu(systemImage: "ellipsis", label: "More") { DeckMenu(resetTitle: reset) }
             }
             if nav.tab == .photos && nav.photosPath.isEmpty && store.canRead {
-                RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Sort and filter") { MonthsMenu() }
+                RoundButton(
+                    systemImage: "arrow.up.arrow.down",
+                    label: store.prefs.oldestFirst ? "Oldest first" : "Newest first",
+                    tint: store.prefs.oldestFirst ? store.accent : nil
+                ) { store.setPrefs { $0.oldestFirst.toggle() } }
+                RoundButton(
+                    systemImage: store.prefs.pendingMonths ? "eye.slash" : "eye",
+                    label: store.prefs.pendingMonths ? "Months to review" : "All months",
+                    tint: store.prefs.pendingMonths ? store.accent : nil
+                ) { store.setPrefs { $0.pendingMonths.toggle() } }
             }
             if nav.tab == .collections && nav.collectionsPath.isEmpty && store.canRead {
                 RoundButton(systemImage: "plus", label: "New album") { nav.newAlbum = true }
-                RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Filter") { CollectionsMenu() }
+                RoundButton(
+                    systemImage: store.prefs.hideDone ? "eye.slash" : "eye",
+                    label: store.prefs.hideDone ? "Only those to review" : "All",
+                    tint: store.prefs.hideDone ? store.accent : nil
+                ) { store.setPrefs { $0.hideDone.toggle() } }
             }
             // Not over one photo open big: it deletes them all.
             if nav.tab == .marked && nav.markedPath.isEmpty && !store.marked.isEmpty {
@@ -306,6 +319,9 @@ struct Rail: View {
         .padding(.top, top)
         .padding(.bottom, 38)
         .animation(.default, value: nav.canGoBack)
+        // The page's own buttons, as it changes.
+        .animation(.default, value: nav.tab)
+        .animation(.default, value: nav.deckReset != nil)
     }
 }
 

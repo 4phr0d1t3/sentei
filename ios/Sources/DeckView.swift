@@ -1,6 +1,7 @@
 import AVKit
 import Photos
 import SwiftUI
+import TipKit
 
 /// Where a deck's photos come from: a month, or a collection or album.
 enum DeckSource: Hashable {
@@ -126,6 +127,8 @@ struct DeckView: View {
     private static let ahead = 6
     /// A photo of the strip.
     private static let thumb = CGSize(width: 36, height: 48)
+    /// How to swipe, the first time.
+    private let swipeTip = SwipeTip()
 
     var body: some View {
         Group {
@@ -158,6 +161,8 @@ struct DeckView: View {
                 }
             }
         }
+        // Opening again (a reset, or the decided ones shown) fades in.
+        .animation(.smooth, value: opened)
         .padding(.bottom, sheet ? max(sheetHeight - bottomInset, 0) + 8 : 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -343,7 +348,8 @@ struct DeckView: View {
                         rise: top && rising ? -drag.height / Self.far : 0,
                         top: top,
                         favorite: isFavorite(slot.asset),
-                        was: choice(slot.asset))
+                        was: choice(slot.asset),
+                        dim: dim(i))
                         .scaleEffect(i > index + 1 ? 0.94 : i > index ? 0.97 : 1)
                         .rotationEffect(.degrees(top ? Double(drag.width / 24) : 0))
                         .offset(offset(slot, size: g.size))
@@ -356,10 +362,22 @@ struct DeckView: View {
             .contentShape(Rectangle())
             // Alongside a video's own controls.
             .simultaneousGesture(swipe)
+            .overlay(alignment: .top) {
+                TipView(swipeTip)
+                    .padding(12)
+            }
             .onAppear { card = g.size }
             .onChange(of: g.size) { _, new in card = new }
         }
         .padding(.top, 8)
+    }
+
+    /// The ones behind the top, darker so the top stands out; the next one
+    /// lights up as the top is dragged away.
+    private func dim(_ i: Int) -> Double {
+        guard i > index else { return 0 }
+        let away = Double(min(max(abs(drag.width), -drag.height, 0) / Self.far, 1))
+        return i == index + 1 ? 0.45 * (1 - away) : 0.45
     }
 
     /// The one on top follows the thumb; the one behind went where its
@@ -395,8 +413,8 @@ struct DeckView: View {
             }
     }
 
-    /// Undo and later at the ends, favorite and albums between them; in
-    /// landscape a column. Keeping and marking are the swipes.
+    /// Undo, favorite and albums, spread across; in landscape a column.
+    /// Keeping, marking and later are the swipes.
     @ViewBuilder
     private func controls(column: Bool) -> some View {
         if column {
@@ -404,18 +422,12 @@ struct DeckView: View {
                 favoriteAction(named: false)
                 albumsAction(named: false)
                 undoButton
-                laterButton
             }
         } else {
             HStack(spacing: 0) {
-                undoButton
-                Spacer(minLength: 12)
-                HStack(spacing: 32) {
-                    favoriteAction(named: true)
-                    albumsAction(named: true)
-                }
-                Spacer(minLength: 12)
-                laterButton
+                undoButton.frame(maxWidth: .infinity)
+                favoriteAction(named: true).frame(maxWidth: .infinity)
+                albumsAction(named: true).frame(maxWidth: .infinity)
             }
         }
     }
@@ -424,20 +436,6 @@ struct DeckView: View {
         RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { undo() }
             .disabled(steps.isEmpty)
             .opacity(steps.isEmpty ? 0.35 : 1)
-    }
-
-    /// Held, it says what it does.
-    private var laterButton: some View {
-        RoundButton(systemImage: "clock", label: "Later") { later() }
-            .disabled(!canWait)
-            .opacity(canWait ? 1 : 0.35)
-            .contentShape(.contextMenuPreview, Circle())
-            .contextMenu {
-                Section("Sends the photo to the end of the deck, without deciding it. Swiping it up does the same.") {
-                    Button("Later", systemImage: "clock") { later() }
-                        .disabled(!canWait)
-                }
-            }
     }
 
     private func favoriteAction(named: Bool) -> some View {
@@ -466,20 +464,33 @@ struct DeckView: View {
         VStack(spacing: 2) {
             if showStrip {
                 GeometryReader { g in
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 4) {
-                            ForEach(photos.indices, id: \.self) { i in
-                                thumbnail(i)
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal) {
+                            LazyHStack(spacing: 4) {
+                                ForEach(photos.indices, id: \.self) { i in
+                                    thumbnail(i)
+                                }
                             }
+                            .scrollTargetLayout()
                         }
-                        .scrollTargetLayout()
+                        .scrollIndicators(.hidden)
+                        .scrollTargetBehavior(.viewAligned)
+                        .scrollPosition(id: $centered, anchor: .center)
+                        .contentMargins(.horizontal, max((g.size.width - Self.thumb.width) / 2, 0), for: .scrollContent)
+                        // The position alone is not applied on opening, nor
+                        // when the width changes: the photo on top in the
+                        // middle, once laid out.
+                        .onAppear {
+                            DispatchQueue.main.async { proxy.scrollTo(index, anchor: .center) }
+                        }
+                        .onChange(of: g.size.width) { _, _ in
+                            DispatchQueue.main.async { proxy.scrollTo(index, anchor: .center) }
+                        }
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollTargetBehavior(.viewAligned)
-                    .scrollPosition(id: $centered, anchor: .center)
-                    .contentMargins(.horizontal, max((g.size.width - Self.thumb.width) / 2, 0), for: .scrollContent)
                 }
                 .frame(height: Self.thumb.height)
+                // In line with the photo, and not under the Duo's column.
+                .listEdges()
                 .transition(.opacity)
             }
             HStack(spacing: 4) {
@@ -539,6 +550,7 @@ struct DeckView: View {
         guard index < photos.count else { return }
         let asset = photos[index]
         let was = self.choice(asset)
+        swipeTip.invalidate(reason: .actionPerformed)
         store.decide(asset, choice)
         steps.append(.decided(asset, was: was, at: index, also: also))
         withAnimation(.snappy(duration: 0.3)) {
@@ -553,6 +565,7 @@ struct DeckView: View {
     private func later() {
         guard canWait else { return }
         let asset = photos[index]
+        swipeTip.invalidate(reason: .actionPerformed)
         withAnimation(.snappy(duration: 0.2)) {
             drag = CGSize(width: drag.width, height: -card.height * 1.4)
         } completion: {
@@ -756,6 +769,15 @@ struct DeckView: View {
     }
 }
 
+/// How to decide, shown over the first deck until the first swipe.
+struct SwipeTip: Tip {
+    var title: Text { Text("Swipe to decide") }
+    var message: Text? {
+        Text("Right keeps the photo, left marks it to delete, and up leaves it for later.")
+    }
+    var image: Image? { Image(systemName: "hand.draw") }
+}
+
 /// The deck's menu, in the bar or in the Duo's column: show the photos
 /// already decided, start again, and more settings.
 struct DeckMenu: View {
@@ -864,6 +886,8 @@ private struct PhotoCard: View {
     var favorite = false
     /// What was decided about it, here or before.
     var was: Choice = .undecided
+    /// How much darker it is, behind the one on top.
+    var dim: Double = 0
 
     /// Red marks, green keeps; waiting decides nothing, so gray.
     private var tint: Color { rise > 0 ? Color(uiColor: .systemGray) : lean < 0 ? .red : .green }
@@ -885,6 +909,9 @@ private struct PhotoCard: View {
         }
         .overlay {
             tint.opacity(strength * 0.28).allowsHitTesting(false)
+        }
+        .overlay {
+            Color.black.opacity(dim).allowsHitTesting(false)
         }
         .overlay {
             Glyph(name: glyph, size: 88)

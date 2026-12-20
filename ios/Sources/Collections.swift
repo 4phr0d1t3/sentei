@@ -113,13 +113,7 @@ struct CollectionsView: View {
             .navigationTitle("Collections")
             .toolbar {
                 if !nav.rail {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            CollectionsMenu()
-                        } label: {
-                            Label("Filter", systemImage: "line.3.horizontal.decrease")
-                        }
-                    }
+                    ToolbarItem(placement: .primaryAction) { HideDoneButton() }
                 }
             }
             .navigationDestination(for: PhotoSet.self) { DeckView(source: .set($0)).id($0) }
@@ -237,18 +231,19 @@ private struct ResetDialog: ViewModifier {
     }
 }
 
-/// Collections' filter, in the bar or in the Duo's column.
-struct CollectionsMenu: View {
+/// Shows the reviewed ones too, or hides them: in the bar, an eye that
+/// fills when hiding.
+struct HideDoneButton: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        Picker(
-            "Show",
-            selection: Binding(get: { store.prefs.hideDone }, set: { on in store.setPrefs { $0.hideDone = on } })
-        ) {
-            Text("All").tag(false)
-            Text("Only those to review").tag(true)
+        let on = store.prefs.hideDone
+        Button {
+            store.setPrefs { $0.hideDone.toggle() }
+        } label: {
+            Label(on ? "Only those to review" : "All", systemImage: on ? "eye.slash.circle.fill" : "eye")
         }
+        .sensoryFeedback(.selection, trigger: on)
     }
 }
 
@@ -296,6 +291,7 @@ struct CoverCard: View {
                         Text(left, format: .number)
                             .font(.subheadline.weight(.medium))
                             .monospacedDigit()
+                            .contentTransition(.numericText(value: Double(left)))
                             .foregroundStyle(.white.opacity(0.8))
                     }
                 }
@@ -353,6 +349,7 @@ struct AlbumRow: View {
                     } else {
                         Text("\(left) to review")
                             .foregroundStyle(.secondary)
+                            .contentTransition(.numericText(value: Double(left)))
                     }
                 }
                 .font(.subheadline)

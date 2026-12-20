@@ -95,6 +95,16 @@ impl Marks {
         Ok(())
     }
 
+    /// Every photo with this decision.
+    #[must_use]
+    pub fn with(&self, decision: Decision) -> Vec<Key> {
+        self.slots
+            .iter()
+            .filter(|(_, s)| s.1 == decision)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
     /// Forgets many photos with a single flush to disk (once they are
     /// deleted), and returns how many had a decision.
     ///

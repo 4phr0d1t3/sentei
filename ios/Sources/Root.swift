@@ -2,11 +2,12 @@ import SwiftUI
 import UIKit
 
 enum Tab: Hashable, CaseIterable {
-    case photos, marked, settings
+    case photos, collections, marked, settings
 
     var title: LocalizedStringKey {
         switch self {
         case .photos: "Photos"
+        case .collections: "Collections"
         case .marked: "Marked"
         case .settings: "Settings"
         }
@@ -15,6 +16,7 @@ enum Tab: Hashable, CaseIterable {
     var icon: String {
         switch self {
         case .photos: "photo.on.rectangle"
+        case .collections: "square.grid.2x2"
         case .marked: "trash"
         case .settings: "gearshape"
         }
@@ -42,6 +44,10 @@ final class Nav {
     var builds: [Tab: Int] = [:]
     /// The month being reviewed.
     var photosPath: [Month] = []
+    /// The collection or album being reviewed.
+    var collectionsPath: [PhotoSet] = []
+    /// Asking for a new album's name (Collections).
+    var newAlbum = false
     /// The marked photo open big (its `localIdentifier`).
     var markedPath: [String] = []
     var settingsPath: [Page] = []
@@ -62,6 +68,7 @@ final class Nav {
     var canGoBack: Bool {
         switch tab {
         case .photos: !photosPath.isEmpty
+        case .collections: !collectionsPath.isEmpty
         case .marked: !markedPath.isEmpty
         case .settings: !settingsPath.isEmpty
         }
@@ -71,6 +78,7 @@ final class Nav {
         guard canGoBack else { return }
         switch tab {
         case .photos: photosPath.removeLast()
+        case .collections: collectionsPath.removeLast()
         case .marked: markedPath.removeLast()
         case .settings: settingsPath.removeLast()
         }
@@ -140,6 +148,7 @@ struct RootView: View {
                     nav.builds[left, default: 0] += 1
                     if left == .settings { nav.settingsPath = [] }
                     if left == .photos { nav.photosPath = [] }
+                    if left == .collections { nav.collectionsPath = [] }
                     if left == .marked { nav.markedPath = [] }
                 }
             }
@@ -240,6 +249,7 @@ struct TabPage: View {
     var body: some View {
         switch tab {
         case .photos: MonthsView()
+        case .collections: CollectionsView()
         case .marked: MarkedView()
         case .settings: SettingsView()
         }
@@ -262,6 +272,13 @@ struct Rail: View {
             }
             if nav.canGoBack {
                 RoundButton(systemImage: "chevron.left", label: "Back") { nav.back() }
+            }
+            if nav.tab == .photos && nav.photosPath.isEmpty && store.canRead {
+                RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Sort and filter") { MonthsMenu() }
+            }
+            if nav.tab == .collections && nav.collectionsPath.isEmpty && store.canRead {
+                RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Filter") { CollectionsMenu() }
+                RoundButton(systemImage: "plus", label: "New album") { nav.newAlbum = true }
             }
             // Not over one photo open big: it deletes them all.
             if nav.tab == .marked && nav.markedPath.isEmpty && !store.marked.isEmpty {
@@ -454,6 +471,25 @@ struct RoundButton: View {
         }
         .buttonStyle(.plain)
         .glass(Circle(), tint: tint)
+        .accessibilityLabel(Text(label))
+    }
+}
+
+/// A round glass button that opens a menu, as `RoundButton`.
+struct RoundMenu<Content: View>: View {
+    let systemImage: String
+    let label: LocalizedStringKey
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Menu(content: content) {
+            Glyph(name: systemImage, size: RoundButton.size)
+                .foregroundStyle(Color.primary)
+                .frame(width: RoundButton.size, height: RoundButton.size)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glass(Circle())
         .accessibilityLabel(Text(label))
     }
 }

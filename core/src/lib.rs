@@ -9,4 +9,4 @@ mod store;
 
 pub use key::Key;
 pub use marks::{Decision, Marks};
-pub use settings::Settings;
+pub use settings::{Flag, Settings};

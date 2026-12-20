@@ -1,3 +1,4 @@
+import AVFoundation
 import Observation
 import Photos
 import SwiftUI
@@ -30,6 +31,15 @@ final class Store {
     @ObservationIgnored private var usedAlbums: [String] = []
     /// What could not be saved or deleted, for the alert.
     var error: String?
+    /// The order and filters, the deck's settings, and the month reviewed
+    /// last.
+    private(set) var prefs: Prefs
+    /// Each collection's and album's review, once read.
+    private(set) var collections: [PhotoSet: CollectionInfo] = [:]
+    /// The user's albums as Photos orders them, for the Collections tab.
+    private(set) var albumList: [PhotoSet] = []
+    @ObservationIgnored private var readingCollections = false
+    @ObservationIgnored private var collectionsAgain = false
 
     /// The app's color: 0 the system's, `n` the list's `n - 1`, 255 the
     /// user's own.
@@ -59,6 +69,7 @@ final class Store {
         library = try Library.open(dir: dir.path(percentEncoded: false))
         access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         review = library.review()
+        prefs = library.prefs()
         readPreferences()
         if canRead { start() }
     }
@@ -124,6 +135,7 @@ final class Store {
                 self.show()
                 self.loaded = true
                 self.reading = false
+                self.readCollections()
                 if self.readAgain {
                     self.readAgain = false
                     self.reload()
@@ -137,6 +149,7 @@ final class Store {
         saving.async {
             DispatchQueue.main.async { self.show() }
         }
+        readCollections()
     }
 
     private func show() {
@@ -145,10 +158,80 @@ final class Store {
         review = library.review()
     }
 
-    /// The photos of a month still to review.
-    func pending(_ month: Month) -> [PHAsset] {
-        // After the decisions still being saved.
-        assets(saving.sync { library.pending(year: month.year, month: month.month) })
+    /// The months in the order and with the filter chosen; the photos
+    /// without a date always last.
+    var shownMonths: [Month] {
+        let dated = months.filter { $0.year != 0 }
+        let undated = months.filter { $0.year == 0 }
+        let ordered = (prefs.oldestFirst ? Array(dated.reversed()) : dated) + undated
+        return prefs.pendingMonths ? ordered.filter { $0.decided < $0.total } : ordered
+    }
+
+    /// The month reviewed last, while it is not done: the one to continue.
+    func resumes(_ month: Month) -> Bool {
+        month.year != 0 && month.year == prefs.lastYear && month.month == prefs.lastMonth
+            && month.decided > 0 && month.decided < month.total
+    }
+
+    /// The photos a deck shows: those still to review, or all of them.
+    @MainActor
+    func photos(of source: DeckSource, all: Bool) async -> [PHAsset] {
+        switch source {
+        case .month(let month):
+            return assets(saving.sync { library.monthPhotos(year: month.year, month: month.month, all: all) })
+        case .set(let set):
+            let ids = await Task.detached { Self.members(of: set).ids }.value
+            // After the decisions still being saved.
+            let found = assets(saving.sync { library.photosOf(ids: ids, all: all) })
+            return set == .shuffle ? found.shuffled() : found
+        }
+    }
+
+    /// How far a deck's review is when it opens.
+    func progress(of source: DeckSource) -> (decided: Int, total: Int) {
+        switch source {
+        case .month(let month):
+            let now = months.first { $0.id == month.id } ?? month
+            return (Int(now.decided), Int(now.total))
+        case .set(let set):
+            guard let p = collections[set]?.progress else { return (0, 0) }
+            return (Int(p.decided), Int(p.total))
+        }
+    }
+
+    /// What the user decided about a photo, after what is being saved.
+    func choice(_ asset: PHAsset) -> Choice {
+        let id = asset.localIdentifier
+        return saving.sync { library.choice(id: id) }
+    }
+
+    /// Remembers the month as the one to continue.
+    func opened(_ month: Month) {
+        guard prefs.lastYear != month.year || prefs.lastMonth != month.month else { return }
+        setPrefs {
+            $0.lastYear = month.year
+            $0.lastMonth = month.month
+        }
+    }
+
+    /// Starts a month's, collection's or album's review again: the kept
+    /// photos are to review once more; the marked ones stay marked.
+    @MainActor
+    func reset(_ source: DeckSource) async {
+        switch source {
+        case .month(let month):
+            saving.sync { run { _ = try $0.resetMonth(year: month.year, month: month.month) } }
+        case .set(let set):
+            let ids = await Task.detached { Self.members(of: set).ids }.value
+            saving.sync { run { _ = try $0.reset(ids: ids) } }
+        }
+        refresh()
+    }
+
+    /// The same for the whole gallery.
+    func resetAll() {
+        saving.sync { run { _ = try $0.resetAll() } }
+        refresh()
     }
 
     /// The photo a month shows in the list.
@@ -159,6 +242,125 @@ final class Store {
     private func assets(_ positions: [UInt32]) -> [PHAsset] {
         guard let fetched else { return [] }
         return positions.lazy.map(Int.init).filter { $0 < fetched.count }.map { fetched.object(at: $0) }
+    }
+
+    // MARK: Collections
+
+    /// Reads how far each collection and album is, off the main thread:
+    /// after a reload, and when decisions were made. One read at a time.
+    func readCollections() {
+        guard canRead else { return }
+        guard !readingCollections else {
+            collectionsAgain = true
+            return
+        }
+        readingCollections = true
+        let library = library
+        // After the decisions still being saved.
+        saving.async {
+            DispatchQueue.global(qos: .utility).async {
+                let albums = Self.userAlbums()
+                var titles: [PhotoSet: String] = [:]
+                var found: [PhotoSet: CollectionInfo] = [:]
+                for album in albums {
+                    titles[.album(album.localIdentifier)] = album.localizedTitle ?? ""
+                }
+                let all = PhotoSet.recents + PhotoSet.types + [PhotoSet.notInAlbum] + albums.map { PhotoSet.album($0.localIdentifier) }
+                for collection in all {
+                    let members = Self.members(of: collection, albums: albums)
+                    let progress = library.progress(ids: members.ids)
+                    found[collection] = CollectionInfo(
+                        progress: progress,
+                        cover: progress.cover.map { members.asset(Int($0)) },
+                        title: titles[collection])
+                }
+                let list = albums.map { PhotoSet.album($0.localIdentifier) }
+                DispatchQueue.main.async {
+                    self.collections = found
+                    self.albumList = list
+                    self.readingCollections = false
+                    if self.collectionsAgain {
+                        self.collectionsAgain = false
+                        self.readCollections()
+                    }
+                }
+            }
+        }
+    }
+
+    /// The user's own albums, as Photos orders them.
+    private static func userAlbums() -> [PHAssetCollection] {
+        let found = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        var list: [PHAssetCollection] = []
+        found.enumerateObjects { album, _, _ in list.append(album) }
+        return list
+    }
+
+    /// A collection's photos: their identifiers, newest first, and each
+    /// photo by its place in that list.
+    struct Members {
+        let ids: [String]
+        let asset: (Int) -> PHAsset
+    }
+
+    static func members(of collection: PhotoSet, albums: [PHAssetCollection]? = nil) -> Members {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        func since(_ start: Date, before end: Date? = nil) -> PHFetchResult<PHAsset> {
+            if let end {
+                options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@", start as NSDate, end as NSDate)
+            } else {
+                options.predicate = NSPredicate(format: "creationDate >= %@", start as NSDate)
+            }
+            return PHAsset.fetchAssets(with: options)
+        }
+        func smart(_ subtype: PHAssetCollectionSubtype) -> PHFetchResult<PHAsset>? {
+            PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
+                .firstObject.map { PHAsset.fetchAssets(in: $0, options: options) }
+        }
+        let fetched: PHFetchResult<PHAsset>?
+        switch collection {
+        case .today: fetched = since(today)
+        case .yesterday: fetched = since(calendar.date(byAdding: .day, value: -1, to: today) ?? today, before: today)
+        case .week: fetched = since(calendar.date(byAdding: .day, value: -6, to: today) ?? today)
+        case .shuffle: fetched = PHAsset.fetchAssets(with: options)
+        case .photos: fetched = PHAsset.fetchAssets(with: .image, options: options)
+        case .favorites: fetched = smart(.smartAlbumFavorites)
+        case .screenshots: fetched = smart(.smartAlbumScreenshots)
+        case .videos: fetched = smart(.smartAlbumVideos)
+        case .recordings: fetched = smart(.smartAlbumScreenRecordings)
+        case .live: fetched = smart(.smartAlbumLivePhotos)
+        case .portraits: fetched = smart(.smartAlbumDepthEffect)
+        case .animated: fetched = smart(.smartAlbumAnimated)
+        case .album(let id):
+            fetched = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil)
+                .firstObject.map { PHAsset.fetchAssets(in: $0, options: options) }
+        case .notInAlbum:
+            // The whole gallery, but the photos of the user's albums.
+            var inAlbums = Set<String>()
+            for album in albums ?? userAlbums() {
+                PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, _ in
+                    inAlbums.insert(asset.localIdentifier)
+                }
+            }
+            let everything = PHAsset.fetchAssets(with: options)
+            var ids: [String] = []
+            var places: [Int] = []
+            everything.enumerateObjects { asset, i, _ in
+                if !inAlbums.contains(asset.localIdentifier) {
+                    ids.append(asset.localIdentifier)
+                    places.append(i)
+                }
+            }
+            return Members(ids: ids) { everything.object(at: places[$0]) }
+        }
+        guard let fetched else { return Members(ids: []) { _ in PHAsset() } }
+        var ids: [String] = []
+        ids.reserveCapacity(fetched.count)
+        fetched.enumerateObjects { asset, _, _ in ids.append(asset.localIdentifier) }
+        return Members(ids: ids) { fetched.object(at: $0) }
     }
 
     // MARK: Decisions
@@ -221,6 +423,51 @@ final class Store {
             .map(\.element)
     }
 
+    /// Makes a photo a favorite, or not. It changes the photo, so iOS may
+    /// ask first.
+    func setFavorite(_ asset: PHAsset, _ on: Bool) {
+        change {
+            PHAssetChangeRequest(for: asset).isFavorite = on
+        }
+    }
+
+    /// Shares a photo or video with the system's sheet, once it is loaded
+    /// whole (from iCloud if needed).
+    func share(_ asset: PHAsset) {
+        func present(_ items: [Any]) {
+            DispatchQueue.main.async {
+                let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+                var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+                while let next = top?.presentedViewController { top = next }
+                top?.present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
+            }
+        }
+        if asset.mediaType == .video {
+            let options = PHVideoRequestOptions()
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { video, _, _ in
+                if let url = (video as? AVURLAsset)?.url { present([url]) }
+            }
+        } else {
+            let options = PHImageRequestOptions()
+            options.isNetworkAccessAllowed = true
+            options.deliveryMode = .highQualityFormat
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                if let data, let image = UIImage(data: data) { present([image]) }
+            }
+        }
+    }
+
+    /// The photo an album shows in the lists.
+    @ObservationIgnored private var albumCovers: [String: PHAsset] = [:]
+
+    func cover(of album: PHAssetCollection) -> PHAsset? {
+        if let cached = albumCovers[album.localIdentifier] { return cached }
+        let cover = PHAsset.fetchKeyAssets(in: album, options: nil)?.firstObject
+        albumCovers[album.localIdentifier] = cover
+        return cover
+    }
+
     /// Puts a photo in an album. iOS does not ask: the photo is not changed.
     func add(_ asset: PHAsset, to album: PHAssetCollection) {
         used(album.localIdentifier)
@@ -238,21 +485,22 @@ final class Store {
         }
     }
 
-    /// Makes an album with a photo in it, and answers with the album's
-    /// identifier, for undo.
-    func createAlbum(_ name: String, with asset: PHAsset, done: @escaping (String) -> Void) {
+    /// Makes an album, with a photo in it or empty, and answers with the
+    /// album's identifier, for undo.
+    func createAlbum(_ name: String, with asset: PHAsset? = nil, done: @escaping (String) -> Void = { _ in }) {
         // Filled in by the change, read when it is done.
         final class Made { var id: String? }
         let made = Made()
         PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name)
-            request.addAssets([asset] as NSArray)
+            if let asset { request.addAssets([asset] as NSArray) }
             made.id = request.placeholderForCreatedAssetCollection.localIdentifier
         } completionHandler: { ok, error in
             DispatchQueue.main.async {
                 if ok, let id = made.id {
                     self.used(id)
                     done(id)
+                    self.readCollections()
                 } else if let error {
                     self.error = error.localizedDescription
                 }
@@ -316,6 +564,13 @@ final class Store {
         func byte(_ x: CGFloat) -> UInt8 { UInt8((min(max(x, 0), 1) * 255).rounded()) }
         run { try $0.setAccentRgb(red: byte(r), green: byte(g), blue: byte(b)) }
         readPreferences()
+    }
+
+    func setPrefs(_ change: (inout Prefs) -> Void) {
+        var new = prefs
+        change(&new)
+        run { try $0.setPrefs(prefs: new) }
+        prefs = library.prefs()
     }
 
     func setLocked(_ on: Bool) {

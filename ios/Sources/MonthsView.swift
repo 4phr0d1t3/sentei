@@ -3,11 +3,12 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// The gallery by month, newest first, each with how far its review is. Tap
-/// one to review it.
+/// The gallery by month, as cards by year, each with how many are left to
+/// review. Tap one to review it.
 struct MonthsView: View {
     @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
+    @State private var resetting: Month?
 
     var body: some View {
         @Bindable var nav = nav
@@ -21,31 +22,91 @@ struct MonthsView: View {
             }
             .navigationTitle("Photos")
             // Its own state per month: "Next month" replaces the one shown.
-            .navigationDestination(for: Month.self) { DeckView(month: $0).id($0.id) }
+            .navigationDestination(for: Month.self) { DeckView(source: .month($0)).id($0.id) }
         }
     }
 
     private var months: some View {
-        List {
-            if store.loaded && store.review.total > 0 {
-                Section { GalleryProgress(review: store.review) }
-            }
-            if store.access == .limited {
-                Section {
-                    Button("Choose more photos", systemImage: "photo.badge.plus") { chooseMore() }
-                } footer: {
-                    Text("Sentei only sees the photos you chose.")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if store.loaded && store.review.total > 0 {
+                    GalleryProgress(review: store.review)
+                        .padding(14)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
                 }
-            }
-            ForEach(years, id: \.year) { group in
-                Section {
-                    ForEach(group.months, id: \.id) { month in
-                        NavigationLink(value: month) { MonthRow(month: month) }
+                if store.access == .limited {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button("Choose more photos", systemImage: "photo.badge.plus") { chooseMore() }
+                        Text("Sentei only sees the photos you chose.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
-                } header: {
-                    if group.year > 0 { Text(verbatim: String(group.year)) }
+                }
+                ForEach(years, id: \.year) { group in
+                    Text(group.year > 0 ? String(group.year) : String(localized: "No date"))
+                        .font(.title3.bold())
+                        .padding(.top, 12)
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        ForEach(group.months, id: \.id) { month in
+                            NavigationLink(value: month) {
+                                CoverCard(
+                                    cover: store.cover(month),
+                                    title: month.name,
+                                    left: Int(month.total) - Int(month.decided),
+                                    resume: store.resumes(month))
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                if month.decided > 0 {
+                                    Button("Reset month", systemImage: "arrow.counterclockwise", role: .destructive) {
+                                        resetting = month
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Room for the word over the month to continue.
+                    .padding(.top, 6)
+                }
+                if store.prefs.pendingMonths && store.loaded && store.shownMonths.count < store.months.count {
+                    HStack(spacing: 4) {
+                        Text("Reviewed months are hidden.")
+                        Button("Show all") { store.setPrefs { $0.pendingMonths = false } }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
                 }
             }
+            .listEdges()
+            .padding(.bottom, 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .toolbar {
+            if !nav.rail {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        MonthsMenu()
+                    } label: {
+                        Label("Sort and filter", systemImage: "line.3.horizontal.decrease")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Start the review again?",
+            isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } }),
+            titleVisibility: .visible,
+            presenting: resetting
+        ) { month in
+            Button("Reset month", role: .destructive) {
+                Task { await store.reset(.month(month)) }
+            }
+        } message: { _ in
+            Text("The photos you kept are to review again. Marked ones stay marked.")
         }
         .overlay {
             if !store.loaded {
@@ -59,10 +120,13 @@ struct MonthsView: View {
         }
     }
 
-    /// The months come newest first, so each year's are together.
+    /// As many as fit: more unfolded and in landscape.
+    private let columns = [GridItem(.adaptive(minimum: 76, maximum: 150), spacing: 10)]
+
+    /// The months in the order chosen, each year's together.
     private var years: [Year] {
         var groups: [Year] = []
-        for month in store.months {
+        for month in store.shownMonths {
             if groups.last?.year == month.year {
                 groups[groups.count - 1].months.append(month)
             } else {
@@ -133,48 +197,6 @@ extension Month {
     }
 }
 
-struct MonthRow: View {
-    @Environment(Store.self) private var store
-    let month: Month
-
-    private var done: Bool { month.decided == month.total }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Group {
-                if let cover = store.cover(month) {
-                    PhotoImage(asset: cover, size: CGSize(width: 52, height: 52))
-                        // Another photo is another request.
-                        .id(cover.localIdentifier)
-                        .accessibilityHidden(true)
-                } else {
-                    Color(uiColor: .secondarySystemFill)
-                }
-            }
-            .frame(width: 52, height: 52)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(month.name)
-                Text("\(Int(month.decided)) of \(Int(month.total)) reviewed")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Spacer(minLength: 8)
-            if done {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.green)
-                    .accessibilityHidden(true)
-            } else {
-                Ring(part: Double(month.decided) / Double(max(month.total, 1)))
-                    .frame(width: 20, height: 20)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-}
-
 /// The whole gallery's review, over the months.
 private struct GalleryProgress: View {
     @Environment(Store.self) private var store
@@ -199,18 +221,26 @@ private struct GalleryProgress: View {
     }
 }
 
-/// How much of something is done, as a circle that closes.
-struct Ring: View {
+/// The months' order and filter, in the bar or in the Duo's column.
+struct MonthsMenu: View {
     @Environment(Store.self) private var store
-    let part: Double
 
     var body: some View {
-        ZStack {
-            Circle().stroke(Color(uiColor: .systemFill), lineWidth: 3)
-            Circle()
-                .trim(from: 0, to: part)
-                .stroke(store.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+        Picker(
+            "Sort by",
+            selection: Binding(get: { store.prefs.oldestFirst }, set: { on in store.setPrefs { $0.oldestFirst = on } })
+        ) {
+            Text("Newest first").tag(false)
+            Text("Oldest first").tag(true)
         }
+        .pickerStyle(.menu)
+        Picker(
+            "Show",
+            selection: Binding(get: { store.prefs.pendingMonths }, set: { on in store.setPrefs { $0.pendingMonths = on } })
+        ) {
+            Text("All months").tag(false)
+            Text("Months to review").tag(true)
+        }
+        .pickerStyle(.menu)
     }
 }

@@ -12,6 +12,6 @@ mod model;
 
 pub use error::LibraryError;
 pub use library::Library;
-pub use model::{Choice, Month, Photo, Review};
+pub use model::{Choice, Month, Photo, Prefs, Progress, Review};
 
 uniffi::setup_scaffolding!();

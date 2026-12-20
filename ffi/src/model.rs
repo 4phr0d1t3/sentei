@@ -18,6 +18,16 @@ pub enum Choice {
     Delete,
 }
 
+impl From<Decision> for Choice {
+    fn from(d: Decision) -> Self {
+        match d {
+            Decision::Undecided => Self::Undecided,
+            Decision::Keep => Self::Keep,
+            Decision::Delete => Self::Delete,
+        }
+    }
+}
+
 impl From<Choice> for Decision {
     fn from(c: Choice) -> Self {
         match c {
@@ -48,4 +58,34 @@ pub struct Review {
     pub decided: u32,
     /// Deleted with the app so far.
     pub deleted: u32,
+}
+
+/// How far the review of some photos is: a collection or an album.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Progress {
+    /// Of the ones given, those in the gallery.
+    pub total: u32,
+    pub decided: u32,
+    /// Index, in the ones given, of the first left to review (or of the
+    /// first in the gallery, when all are decided): its cover. `None` when
+    /// none is in the gallery.
+    pub cover: Option<u32>,
+}
+
+/// The yes-or-no preferences, and the month reviewed last. Plain fields: one
+/// record that Swift reads and gives back whole.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Prefs {
+    pub oldest_first: bool,
+    pub pending_months: bool,
+    pub hide_done: bool,
+    pub show_decided: bool,
+    pub keep_on_favorite: bool,
+    pub keep_on_album: bool,
+    pub side_albums: bool,
+    /// The month reviewed last; year 0 and month 0 none (or the photos
+    /// without a date).
+    pub last_year: i32,
+    pub last_month: u32,
 }

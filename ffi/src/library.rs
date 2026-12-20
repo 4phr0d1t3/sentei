@@ -1,14 +1,14 @@
 //! The gallery and the user's decisions about it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Datelike, Local, TimeZone};
-use sentei_core::{Decision, Key, Marks, Settings};
+use sentei_core::{Decision, Flag, Key, Marks, Settings};
 
 use crate::error::Result;
-use crate::model::{Choice, Month, Photo, Review};
+use crate::model::{Choice, Month, Photo, Prefs, Progress, Review};
 
 /// The decisions and preferences, open, and the photos `load` was given.
 #[derive(uniffi::Object)]
@@ -20,6 +20,8 @@ struct State {
     marks: Marks,
     settings: Settings,
     photos: Vec<Entry>,
+    /// Where each photo is in `photos`.
+    index: HashMap<Key, u32>,
 }
 
 /// A photo of the gallery. The decision is here too, so going through the
@@ -50,6 +52,7 @@ impl Library {
                 marks: Marks::open(dir.join("marks.sti"))?,
                 settings: Settings::open(dir.join("settings.sti"))?,
                 photos: Vec::new(),
+                index: HashMap::new(),
             }),
         }))
     }
@@ -69,6 +72,7 @@ impl Library {
                 }
             })
             .collect();
+        s.index = (0u32..).zip(&s.photos).map(|(i, p)| (p.key, i)).collect();
     }
 
     /// The months with photos, newest first; the ones without a date last.
@@ -90,7 +94,88 @@ impl Library {
 
     /// Positions of a month's photos still to review.
     pub fn pending(&self, year: i32, month: u32) -> Vec<u32> {
-        self.positions(|p| p.month == (year, month) && p.decision == Decision::Undecided)
+        self.month_photos(year, month, false)
+    }
+
+    /// Positions of a month's photos: those still to review, or all.
+    pub fn month_photos(&self, year: i32, month: u32, all: bool) -> Vec<u32> {
+        self.positions(|p| p.month == (year, month) && (all || p.decision == Decision::Undecided))
+    }
+
+    /// How far the review of these photos is (a collection or an album).
+    /// Photos not in the gallery do not count.
+    pub fn progress(&self, ids: Vec<String>) -> Progress {
+        let s = self.lock();
+        let mut progress = Progress {
+            total: 0,
+            decided: 0,
+            cover: None,
+        };
+        let mut first = None;
+        for (i, id) in (0u32..).zip(&ids) {
+            let Some(&at) = s.index.get(&Key::of(id)) else {
+                continue;
+            };
+            progress.total += 1;
+            first.get_or_insert(i);
+            if s.photos[at as usize].decision == Decision::Undecided {
+                progress.cover.get_or_insert(i);
+            } else {
+                progress.decided += 1;
+            }
+        }
+        progress.cover = progress.cover.or(first);
+        progress
+    }
+
+    /// Positions of these photos, in the order given: those still to review,
+    /// or all. Photos not in the gallery are left out.
+    pub fn photos_of(&self, ids: Vec<String>, all: bool) -> Vec<u32> {
+        let s = self.lock();
+        ids.iter()
+            .filter_map(|id| s.index.get(&Key::of(id)).copied())
+            .filter(|&at| all || s.photos[at as usize].decision == Decision::Undecided)
+            .collect()
+    }
+
+    /// What the user decided about a photo.
+    pub fn choice(&self, id: String) -> Choice {
+        self.lock().marks.get(Key::of(&id)).into()
+    }
+
+    /// Starts these photos' review again: the kept ones are to review once
+    /// more; the marked ones stay marked. Answers how many changed.
+    ///
+    /// # Errors
+    /// I/O failures; on error nothing changes.
+    pub fn reset(&self, ids: Vec<String>) -> Result<u32> {
+        let keys: Vec<Key> = ids.iter().map(|id| Key::of(id)).collect();
+        self.reset_keys(keys)
+    }
+
+    /// The same for a month.
+    ///
+    /// # Errors
+    /// I/O failures; on error nothing changes.
+    pub fn reset_month(&self, year: i32, month: u32) -> Result<u32> {
+        let keys = {
+            let s = self.lock();
+            s.photos
+                .iter()
+                .filter(|p| p.month == (year, month))
+                .map(|p| p.key)
+                .collect()
+        };
+        self.reset_keys(keys)
+    }
+
+    /// The same for every photo, also those no longer in the gallery.
+    ///
+    /// # Errors
+    /// I/O failures; on error nothing changes.
+    pub fn reset_all(&self) -> Result<u32> {
+        let keys = self.lock().marks.with(Decision::Keep);
+        self.reset_keys(keys)
     }
 
     /// Positions of the photos marked to delete.
@@ -107,8 +192,8 @@ impl Library {
         let decision = choice.into();
         let mut s = self.lock();
         s.marks.set(key, decision)?;
-        if let Some(p) = s.photos.iter_mut().find(|p| p.key == key) {
-            p.decision = decision;
+        if let Some(&at) = s.index.get(&key) {
+            s.photos[at as usize].decision = decision;
         }
         Ok(())
     }
@@ -167,6 +252,46 @@ impl Library {
         Ok(self.lock().settings.set_accent_rgb([red, green, blue])?)
     }
 
+    pub fn prefs(&self) -> Prefs {
+        let s = self.lock();
+        let f = |flag| s.settings.flag(flag);
+        let (last_year, last_month) = s.settings.last_month();
+        Prefs {
+            oldest_first: f(Flag::OldestFirst),
+            pending_months: f(Flag::PendingMonths),
+            hide_done: f(Flag::HideDone),
+            show_decided: f(Flag::ShowDecided),
+            keep_on_favorite: !f(Flag::NoKeepOnFavorite),
+            keep_on_album: !f(Flag::NoKeepOnAlbum),
+            side_albums: f(Flag::SideAlbums),
+            last_year,
+            last_month,
+        }
+    }
+
+    /// Saves the yes-or-no preferences with one write; the month reviewed
+    /// last with another, only if it changed.
+    ///
+    /// # Errors
+    /// I/O failures.
+    pub fn set_prefs(&self, prefs: Prefs) -> Result<()> {
+        let mut s = self.lock();
+        s.settings.set_flags(&[
+            (Flag::OldestFirst, prefs.oldest_first),
+            (Flag::PendingMonths, prefs.pending_months),
+            (Flag::HideDone, prefs.hide_done),
+            (Flag::ShowDecided, prefs.show_decided),
+            (Flag::NoKeepOnFavorite, !prefs.keep_on_favorite),
+            (Flag::NoKeepOnAlbum, !prefs.keep_on_album),
+            (Flag::SideAlbums, prefs.side_albums),
+        ])?;
+        if s.settings.last_month() != (prefs.last_year, prefs.last_month) {
+            s.settings
+                .set_last_month(prefs.last_year, prefs.last_month)?;
+        }
+        Ok(())
+    }
+
     /// Whether the app asks for Face ID, Touch ID or the passcode.
     pub fn locked(&self) -> bool {
         self.lock().settings.locked()
@@ -184,6 +309,22 @@ impl Library {
     /// written first, and memory after.
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forgets the kept ones of these photos, with one flush to disk.
+    fn reset_keys(&self, keys: Vec<Key>) -> Result<u32> {
+        let mut s = self.lock();
+        let kept: Vec<Key> = keys
+            .into_iter()
+            .filter(|k| s.marks.get(*k) == Decision::Keep)
+            .collect();
+        let count = s.marks.forget(&kept)?;
+        for key in &kept {
+            if let Some(&at) = s.index.get(key) {
+                s.photos[at as usize].decision = Decision::Undecided;
+            }
+        }
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
     fn positions(&self, wanted: impl Fn(&Entry) -> bool) -> Vec<u32> {

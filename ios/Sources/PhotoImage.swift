@@ -118,10 +118,13 @@ struct PhotoImage: View {
 
 /// A heart over the corner of a favorite, as in Photos.
 struct FavoriteBadge: View {
-    let asset: PHAsset
+    let on: Bool
+
+    init(asset: PHAsset) { on = asset.isFavorite }
+    init(on: Bool) { self.on = on }
 
     var body: some View {
-        if asset.isFavorite {
+        if on {
             Image(systemName: "heart.fill")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white)

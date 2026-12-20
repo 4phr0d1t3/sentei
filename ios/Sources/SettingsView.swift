@@ -7,6 +7,8 @@ struct SettingsView: View {
     @Environment(Nav.self) private var nav
     /// The lock was turned on, but the iPhone has no passcode.
     @State private var noPasscode = false
+    /// Asking before starting the whole review again.
+    @State private var resetting = false
 
     /// "Sentei 1.0.0 (42)": the build number is the workflow's run.
     private static let version: String = {
@@ -15,6 +17,11 @@ struct SettingsView: View {
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "Sentei \(short) (\(build))"
     }()
+
+    /// How much of the gallery is reviewed.
+    private var part: Double {
+        Double(store.review.decided) / Double(max(store.review.total, 1))
+    }
 
     var body: some View {
         @Bindable var nav = nav
@@ -53,9 +60,31 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Privacy and data")
-                } footer: {
-                    Text(verbatim: Self.version)
                 }
+                Section {
+                    Button(role: .destructive) {
+                        resetting = true
+                    } label: {
+                        LabeledContent {
+                            Text(part, format: .percent.precision(.fractionLength(0)))
+                                .monospacedDigit()
+                        } label: {
+                            Label("Reset all progress", systemImage: "arrow.counterclockwise")
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .disabled(store.review.decided == 0)
+                } footer: {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("The photos you kept are to review again. Marked ones stay marked.")
+                        Text(verbatim: Self.version)
+                    }
+                }
+            }
+            .confirmationDialog("Start the review again?", isPresented: $resetting, titleVisibility: .visible) {
+                Button("Reset all progress", role: .destructive) { store.resetAll() }
+            } message: {
+                Text("The photos you kept are to review again. Marked ones stay marked.")
             }
             .alert("Set a passcode first", isPresented: $noPasscode) {
                 Button("OK", role: .cancel) {}

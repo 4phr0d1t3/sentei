@@ -5,7 +5,7 @@ import SwiftUI
 /// photo, or an album.
 enum PhotoSet: Hashable {
     case today, yesterday, week
-    case shuffle, favorites, screenshots, videos, photos, recordings, live, portraits, animated
+    case shuffle, favorites, similar, screenshots, videos, longVideos, photos, recordings, live, portraits, animated
     /// The photos in none of the user's albums.
     case notInAlbum
     /// One of the user's albums (its `localIdentifier`).
@@ -13,7 +13,7 @@ enum PhotoSet: Hashable {
 
     static let recents: [PhotoSet] = [.today, .yesterday, .week]
     static let types: [PhotoSet] = [
-        .shuffle, .favorites, .screenshots, .videos, .photos, .recordings, .live, .portraits, .animated,
+        .shuffle, .favorites, .similar, .screenshots, .videos, .longVideos, .photos, .recordings, .live, .portraits, .animated,
     ]
 
     var isAlbum: Bool {
@@ -31,8 +31,10 @@ enum PhotoSet: Hashable {
         case .week: String(localized: "Last 7 days")
         case .shuffle: String(localized: "Shuffle")
         case .favorites: String(localized: "Favorites")
+        case .similar: String(localized: "Similar")
         case .screenshots: String(localized: "Screenshots")
         case .videos: String(localized: "Videos")
+        case .longVideos: String(localized: "Long videos")
         case .photos: String(localized: "Photos")
         case .recordings: String(localized: "Screen recordings")
         case .live: String(localized: "Live Photos")
@@ -48,8 +50,10 @@ enum PhotoSet: Hashable {
         switch self {
         case .shuffle: "shuffle"
         case .favorites: "heart.fill"
+        case .similar: "square.on.square"
         case .screenshots: "camera.viewfinder"
         case .videos: "video.fill"
+        case .longVideos: "film.stack"
         case .photos: "photo"
         case .recordings: "record.circle"
         case .live: "livephoto"

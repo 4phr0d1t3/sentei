@@ -47,7 +47,8 @@ pub struct Month {
     pub total: u32,
     /// Kept or marked to delete.
     pub decided: u32,
-    /// Position, in the photos given to `load`, of its first one.
+    /// Position, in the photos given to `load`, of its first one left to
+    /// review, or of its first one when all are decided.
     pub cover: u32,
 }
 

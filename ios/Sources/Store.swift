@@ -36,6 +36,9 @@ final class Store {
     private(set) var albumList: [PhotoSet] = []
     @ObservationIgnored private var readingCollections = false
     @ObservationIgnored private var collectionsAgain = false
+    /// Something changed since the collections were read: decisions, the
+    /// gallery or the albums. Without it, opening a tab reads nothing.
+    @ObservationIgnored private var collectionsStale = true
 
     /// The app's color: 0 the system's, `n` the list's `n - 1`, 255 the
     /// user's own.
@@ -131,7 +134,7 @@ final class Store {
                 self.show()
                 self.loaded = true
                 self.reading = false
-                self.readCollections()
+                self.readCollections(force: true)
                 if self.readAgain {
                     self.readAgain = false
                     self.reload()
@@ -229,12 +232,14 @@ final class Store {
             let ids = await Task.detached { Self.members(of: set).ids }.value
             saving.sync { run { _ = try $0.reset(ids: ids) } }
         }
+        collectionsStale = true
         refresh()
     }
 
     /// The same for the whole gallery.
     func resetAll() {
         saving.sync { run { _ = try $0.resetAll() } }
+        collectionsStale = true
         refresh()
     }
 
@@ -252,13 +257,14 @@ final class Store {
 
     /// Reads how far each collection and album is, off the main thread:
     /// after a reload, and when decisions were made. One read at a time.
-    func readCollections() {
-        guard canRead else { return }
+    func readCollections(force: Bool = false) {
+        guard canRead, force || collectionsStale else { return }
         guard !readingCollections else {
             collectionsAgain = true
             return
         }
         readingCollections = true
+        collectionsStale = false
         let library = library
         // After the decisions still being saved.
         saving.async {
@@ -269,7 +275,10 @@ final class Store {
                 for album in albums {
                     titles[.album(album.localIdentifier)] = album.localizedTitle ?? ""
                 }
-                let all = PhotoSet.recents + PhotoSet.types + [PhotoSet.notInAlbum] + albums.map { PhotoSet.album($0.localIdentifier) }
+                // The similar ones, slow the first time, come after the rest.
+                let searched = Similar.shared.ready
+                let types = PhotoSet.types.filter { $0 != .similar || searched }
+                let all = PhotoSet.recents + types + [PhotoSet.notInAlbum] + albums.map { PhotoSet.album($0.localIdentifier) }
                 for collection in all {
                     let members = Self.members(of: collection, albums: albums)
                     let progress = library.progress(ids: members.ids)
@@ -287,7 +296,12 @@ final class Store {
                     self.readingCollections = false
                     if self.collectionsAgain {
                         self.collectionsAgain = false
-                        self.readCollections()
+                        self.readCollections(force: true)
+                    } else if !searched {
+                        DispatchQueue.global(qos: .utility).async {
+                            _ = Similar.shared.members()
+                            DispatchQueue.main.async { self.readCollections(force: true) }
+                        }
                     }
                 }
             }
@@ -332,6 +346,16 @@ final class Store {
         case .yesterday: fetched = since(calendar.date(byAdding: .day, value: -1, to: today) ?? today, before: today)
         case .week: fetched = since(calendar.date(byAdding: .day, value: -6, to: today) ?? today)
         case .shuffle: fetched = PHAsset.fetchAssets(with: options)
+        case .similar:
+            let similar = Similar.shared.members()
+            return Members(ids: similar.ids) { similar.assets[$0] }
+        case .longVideos:
+            // The longest first: they take the most space.
+            options.predicate = NSPredicate(format: "mediaType == %d AND duration >= %f", PHAssetMediaType.video.rawValue, 60.0)
+            var videos: [PHAsset] = []
+            PHAsset.fetchAssets(with: options).enumerateObjects { video, _, _ in videos.append(video) }
+            videos.sort { $0.duration > $1.duration }
+            return Members(ids: videos.map(\.localIdentifier)) { videos[$0] }
         case .photos: fetched = PHAsset.fetchAssets(with: .image, options: options)
         case .favorites: fetched = smart(.smartAlbumFavorites)
         case .screenshots: fetched = smart(.smartAlbumScreenshots)
@@ -372,6 +396,7 @@ final class Store {
     // MARK: Decisions
 
     func decide(_ asset: PHAsset, _ choice: Choice) {
+        collectionsStale = true
         let id = asset.localIdentifier
         saving.async {
             do {
@@ -499,7 +524,7 @@ final class Store {
                 if ok, let id = made.id {
                     self.used(id)
                     done(id)
-                    self.readCollections()
+                    self.readCollections(force: true)
                 } else if let error {
                     self.error = error.localizedDescription
                 }
@@ -521,9 +546,10 @@ final class Store {
 
     private func change(_ request: @escaping @Sendable () -> Void) {
         PHPhotoLibrary.shared().performChanges(request) { ok, error in
-            if !ok, let error {
-                let text = error.localizedDescription
-                DispatchQueue.main.async { self.error = text }
+            DispatchQueue.main.async {
+                // Albums and favorites count again, once changed.
+                self.collectionsStale = true
+                if !ok, let error { self.error = error.localizedDescription }
             }
         }
     }

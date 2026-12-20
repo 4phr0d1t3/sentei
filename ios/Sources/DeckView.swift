@@ -1,5 +1,6 @@
 import AVKit
 import Photos
+import PhotosUI
 import SwiftUI
 import TipKit
 
@@ -88,10 +89,14 @@ struct DeckView: View {
     }
 
     private var markedHere: Int { decided.values.lazy.filter { $0 == .delete }.count }
+    private var keptHere: Int { decided.values.lazy.filter { $0 == .keep }.count }
     /// Dragged up more than sideways: for later, not a decision.
     private var rising: Bool { -drag.height > abs(drag.width) }
     /// Dragged far enough that letting go does it.
-    private var past: Bool { rising ? -drag.height > Self.far : abs(drag.width) > Self.far }
+    private var past: Bool {
+        if zoomed || pinched { return false }
+        return rising ? canWait && -drag.height > Self.far : abs(drag.width) > Self.far
+    }
     /// More than one photo left, so one can wait.
     private var canWait: Bool { photos.count - index > 1 }
     private var showDecided: Bool { store.prefs.showDecided }
@@ -439,6 +444,11 @@ struct DeckView: View {
                         .offset(offset(slot, size: g.size))
                         .zIndex(Double(-i))
                         .allowsHitTesting(top)
+                        // Swiping is not there with VoiceOver: the same, as actions.
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAction(named: Text("Keep")) { decide(.keep) }
+                        .accessibilityAction(named: Text("Mark to delete")) { decide(.delete) }
+                        .accessibilityAction(named: Text("Review later")) { later() }
                         .accessibilityHidden(!top)
                 }
             }
@@ -448,7 +458,7 @@ struct DeckView: View {
             // Alongside a video's own controls.
             .simultaneousGesture(swipe)
             .simultaneousGesture(magnify)
-            .simultaneousGesture(TapGesture(count: 2).onEnded { zoomToggle() })
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { zoomToggle(at: $0.location) })
             .overlay(alignment: .top) {
                 TipView(swipeTip)
                     .padding(12)
@@ -531,13 +541,18 @@ struct DeckView: View {
                 pinched = true
                 drag = .zero
                 pinch = value.magnification
+                // The point between the fingers stays under them.
+                moving = toward(value.startLocation, from: 1, to: value.magnification)
             }
             .onEnded { value in
                 let new = min(max(zoom * value.magnification, 1), Self.maxZoom)
+                let final = new < 1.05 ? 1 : new
+                let moved = toward(value.startLocation, from: zoom, to: final)
                 withAnimation(.snappy) {
                     pinch = 1
-                    zoom = new < 1.05 ? 1 : new
-                    pan = zoom == 1 ? .zero : clamped(pan)
+                    moving = .zero
+                    zoom = final
+                    pan = zoom == 1 ? .zero : clamped(CGSize(width: pan.width + moved.width, height: pan.height + moved.height))
                 }
                 // The fingers' drag ends about now: not a swipe.
                 Task {
@@ -547,13 +562,29 @@ struct DeckView: View {
             }
     }
 
-    /// A double tap zooms in, or back to whole.
-    private func zoomToggle() {
+    /// A double tap zooms in where it was, or back to whole.
+    private func zoomToggle(at point: CGPoint) {
         guard index < photos.count else { return }
         withAnimation(.snappy) {
-            zoom = zoom > 1.01 ? 1 : 2.5
-            pan = .zero
+            if zoom > 1.01 {
+                zoom = 1
+                pan = .zero
+            } else {
+                pan = toward(point, from: 1, to: 2.5)
+                zoom = 2.5
+                pan = clamped(pan)
+            }
         }
+    }
+
+    /// How much more the photo moves, growing from `from` times its size to
+    /// `to` times, so the point at `point` (in the deck) stays where it is.
+    private func toward(_ point: CGPoint, from: CGFloat, to: CGFloat) -> CGSize {
+        // From the photo's center as it shows now.
+        let x = point.x - card.width / 2 - pan.width
+        let y = point.y - card.height / 2 - pan.height
+        let grow = 1 - to / from
+        return CGSize(width: x * grow, height: y * grow)
     }
 
     /// Moved no farther than the grown photo's edges.
@@ -923,10 +954,18 @@ struct DeckView: View {
             .font(.largeTitle.bold())
             .multilineTextAlignment(.center)
             .accessibilityAddTraits(.isHeader)
-            if markedHere > 0 {
-                Text("Marked to delete: \(markedHere)")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+            if keptHere + markedHere > 0 {
+                HStack(spacing: 20) {
+                    Label { Text(verbatim: "\(keptHere)") } icon: { Image(systemName: "checkmark") }
+                        .foregroundStyle(.green)
+                        .accessibilityLabel(Text("Kept: \(keptHere)"))
+                    Label { Text(verbatim: "\(markedHere)") } icon: { Image(systemName: "trash") }
+                        .foregroundStyle(.red)
+                        .accessibilityLabel(Text("Marked to delete: \(markedHere)"))
+                }
+                .font(.title2.weight(.semibold))
+                .monospacedDigit()
+                .accessibilityElement(children: .contain)
             }
             layout {
                 if let next {
@@ -1107,6 +1146,8 @@ private struct PhotoCard: View {
                 VideoCard(asset: asset, size: asset.fitted(in: size), target: size)
                     // Above, clear of the player's own controls.
                     .overlay(alignment: .topTrailing) { VideoBadge(asset: asset).allowsHitTesting(false) }
+            } else if top && asset.mediaSubtypes.contains(.photoLive) {
+                LiveCard(asset: asset, size: asset.fitted(in: size), target: size)
             } else {
                 PhotoImage(asset: asset, size: asset.fitted(in: size), fill: false, target: size)
                     .overlay(alignment: .bottomTrailing) { VideoBadge(asset: asset) }
@@ -1233,6 +1274,64 @@ private struct VideoCard: View {
             player = nil
             looper = nil
         }
+    }
+}
+
+/// A Live Photo on top of the deck: it plays while the finger stays on it,
+/// with the system's own view, as in Photos.
+private struct LiveCard: View {
+    @Environment(\.displayScale) private var scale
+    let asset: PHAsset
+    let size: CGSize
+    let target: CGSize
+    @State private var live: PHLivePhoto?
+    @State private var request: PHImageRequestID?
+
+    var body: some View {
+        PhotoImage(asset: asset, size: size, fill: false, target: target)
+            .overlay {
+                if let live {
+                    LivePhotoView(live: live)
+                        .frame(width: size.width, height: size.height)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                Image(uiImage: PHLivePhotoView.livePhotoBadgeImage(options: .overContent))
+                    .padding(8)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel(Text("Live Photo"))
+            }
+            .onAppear {
+                let options = PHLivePhotoRequestOptions()
+                options.isNetworkAccessAllowed = true
+                options.deliveryMode = .opportunistic
+                request = PHImageManager.default().requestLivePhoto(
+                    for: asset, targetSize: PhotoImage.pixels(target, scale: scale), contentMode: .aspectFit, options: options
+                ) { found, _ in
+                    if let found { live = found }
+                }
+            }
+            .onDisappear {
+                if let request { PHImageManager.default().cancelImageRequest(request) }
+                request = nil
+                live = nil
+            }
+    }
+}
+
+private struct LivePhotoView: UIViewRepresentable {
+    let live: PHLivePhoto
+
+    func makeUIView(context: Context) -> PHLivePhotoView {
+        let view = PHLivePhotoView()
+        view.contentMode = .scaleAspectFit
+        view.livePhoto = live
+        return view
+    }
+
+    func updateUIView(_ view: PHLivePhotoView, context: Context) {
+        if view.livePhoto !== live { view.livePhoto = live }
     }
 }
 

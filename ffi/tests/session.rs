@@ -52,7 +52,11 @@ fn review_undo_delete_and_reopen() {
     assert_eq!(lib.pending(2026, 12), [0, 1]);
 
     lib.decide("dec-2".to_owned(), Choice::Delete).unwrap();
+    // The cover is the first one left to review.
+    assert_eq!(lib.months()[0].cover, 1);
     lib.decide("dec-1".to_owned(), Choice::Keep).unwrap();
+    // All decided: the first one again.
+    assert_eq!(lib.months()[0].cover, 0);
     lib.decide("nov".to_owned(), Choice::Delete).unwrap();
     assert!(lib.pending(2026, 12).is_empty());
     assert_eq!(lib.months()[0].decided, 2);

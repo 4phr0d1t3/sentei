@@ -78,6 +78,7 @@ impl Library {
     }
 
     /// The months with photos, newest first; the ones without a date last.
+    /// Each one's cover is its first photo left to review, or its first.
     pub fn months(&self) -> Vec<Month> {
         let mut months: BTreeMap<YearMonth, Month> = BTreeMap::new();
         for (i, p) in (0u32..).zip(&self.lock().photos) {
@@ -88,6 +89,10 @@ impl Library {
                 decided: 0,
                 cover: i,
             });
+            // The first one left to review: all before it are decided.
+            if p.decision == Decision::Undecided && m.decided == m.total {
+                m.cover = i;
+            }
             m.total += 1;
             m.decided += u32::from(p.decision != Decision::Undecided);
         }

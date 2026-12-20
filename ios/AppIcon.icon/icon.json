@@ -1,9 +1,8 @@
 {
-  "color-space-for-untagged-svg-colors": "srgb",
   "fill-specializations": [
     {
       "value": {
-        "solid": "srgb:0.96863,0.94510,0.89804,1.00000"
+        "solid": "extended-srgb:0.96863,0.94510,0.89804,1.00000"
       }
     },
     {

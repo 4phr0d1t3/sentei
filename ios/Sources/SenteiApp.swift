@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import TipKit
 
@@ -14,6 +15,8 @@ struct SenteiApp: App {
     init() {
         // Tips are shown once; iOS keeps which on the iPhone.
         try? Tips.configure()
+        // Videos sound with the iPhone silenced too, as in Photos.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
     }
 
     var body: some Scene {

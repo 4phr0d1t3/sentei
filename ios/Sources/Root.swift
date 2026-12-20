@@ -67,12 +67,12 @@ final class Nav {
     /// Asked of the open deck from the Duo's column or its menu.
     var deckCommand: DeckCommand?
 
-    /// The open deck's reset, by what it reviews; nil when no deck is open.
-    var deckReset: LocalizedStringKey? {
+    /// A deck is open in this tab.
+    var deckOpen: Bool {
         switch tab {
-        case .photos: photosPath.isEmpty ? nil : "Reset month"
-        case .collections: collectionsPath.last.map { set -> LocalizedStringKey in set.isAlbum ? "Reset album" : "Reset collection" }
-        default: nil
+        case .photos: !photosPath.isEmpty
+        case .collections: !collectionsPath.isEmpty
+        default: false
         }
     }
 
@@ -284,9 +284,13 @@ struct Rail: View {
             if nav.canGoBack {
                 RoundButton(systemImage: "chevron.left", label: "Back") { nav.back() }
             }
-            if let reset = nav.deckReset {
+            if nav.deckOpen {
                 RoundButton(systemImage: "shuffle", label: "Shuffle") { nav.deckCommand = .shuffle }
-                RoundMenu(systemImage: "ellipsis", label: "More") { DeckMenu(resetTitle: reset) }
+                RoundButton(
+                    systemImage: store.prefs.showDecided ? "eye" : "eye.slash",
+                    label: store.prefs.showDecided ? "Show decided photos" : "Hide decided photos",
+                    tint: store.prefs.showDecided ? nil : store.accent
+                ) { store.setPrefs { $0.showDecided.toggle() } }
             }
             if nav.tab == .photos && nav.photosPath.isEmpty && store.canRead {
                 RoundButton(
@@ -321,7 +325,7 @@ struct Rail: View {
         .animation(.default, value: nav.canGoBack)
         // The page's own buttons, as it changes.
         .animation(.default, value: nav.tab)
-        .animation(.default, value: nav.deckReset != nil)
+        .animation(.default, value: nav.deckOpen)
     }
 }
 
@@ -502,25 +506,6 @@ struct RoundButton: View {
         }
         .buttonStyle(.plain)
         .glass(Circle(), tint: tint)
-        .accessibilityLabel(Text(label))
-    }
-}
-
-/// A round glass button that opens a menu, as `RoundButton`.
-struct RoundMenu<Content: View>: View {
-    let systemImage: String
-    let label: LocalizedStringKey
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        Menu(content: content) {
-            Glyph(name: systemImage, size: RoundButton.size)
-                .foregroundStyle(Color.primary)
-                .frame(width: RoundButton.size, height: RoundButton.size)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glass(Circle())
         .accessibilityLabel(Text(label))
     }
 }

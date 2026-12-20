@@ -38,6 +38,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                DeckSettingsSections()
                 Section {
                     Toggle(
                         isOn: Binding(

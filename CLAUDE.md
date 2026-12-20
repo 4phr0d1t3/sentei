@@ -20,7 +20,7 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 - Rust: compila; pruebas, `clippy` y benchmarks pasan.
 - Swift: compila sin advertencias con Xcode 27.1 (workflow sin "upload", unos 5 minutos). **Todavía no se ha abierto en un iPhone**: falta probar todo el uso real.
 - TestFlight: firma y secretos listos; 1.0.0 (2) subida el 19 de diciembre de 2026.
-- El ícono (`ios/icon/sentei.svg`): tres cartas sobre crema, la verde (conservar) a la derecha, la roja (eliminar) a la izquierda y una gris en fila. `ios/AppIcon.icon` son sus capas para el Liquid Glass de iOS 26 (un `icon.json` escrito a mano y un SVG por capa, sin sombras ni bordes: los pone iOS). `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia.
+- El ícono (`ios/icon/sentei.svg`): tres cartas sobre crema, la verde (conservar) a la derecha, la roja (eliminar) a la izquierda y una gris en fila. `ios/AppIcon.icon` son sus capas para el Liquid Glass de iOS 26 (un `icon.json` escrito a mano, con colores `extended-srgb:` y no `srgb:` o Xcode no lo lee, y un SVG por capa, sin sombras ni bordes: los pone iOS). `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia.
 - Las traducciones nuevas (todas menos las que vienen de Tally) no las ha revisado un nativo.
 
 ## Nombre

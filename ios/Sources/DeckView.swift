@@ -82,7 +82,9 @@ struct DeckView: View {
     /// More than one photo left, so one can wait.
     private var canWait: Bool { photos.count - index > 1 }
     private var showDecided: Bool { store.prefs.showDecided }
-    private var useSheet: Bool { store.prefs.albumSheet }
+    /// Where the screen is short (landscape), iOS opens sheets whole, over
+    /// the photo: there the row instead.
+    private var useSheet: Bool { store.prefs.albumSheet && vertical != .compact }
     private var rowAlbums: Bool { showAlbums && !useSheet }
     private var showStrip: Bool { !store.prefs.hideStrip }
 
@@ -256,6 +258,9 @@ struct DeckView: View {
             guard let new, new != index, new < photos.count else { return }
             drag = .zero
             index = new
+        }
+        .onChange(of: vertical) { _, now in
+            if now == .compact { sheet = false }
         }
         .onChange(of: card) { _, _ in
             // Loaded for another size (the phone turned or unfolded).

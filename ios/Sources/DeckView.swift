@@ -149,18 +149,19 @@ struct DeckView: View {
                 // the height there is.
                 HStack(spacing: 16) {
                     VStack(spacing: 10) {
-                        deck
+                        deck.zIndex(zoomed ? 1 : 0)
                         if !sheet {
                             if rowAlbums { strip(margins: false) }
                             filmstrip
                         }
                     }
+                    .zIndex(zoomed ? 1 : 0)
                     if !sheet { controls(column: true) }
                 }
                 .listEdges()
             } else {
                 VStack(spacing: 12) {
-                    deck.listEdges()
+                    deck.listEdges().zIndex(zoomed ? 1 : 0)
                     if !sheet {
                         if rowAlbums { strip(margins: true) }
                         controls(column: false).listEdges()
@@ -280,7 +281,7 @@ struct DeckView: View {
             heat()
         }
         .onChange(of: store.prefs.showDecided) { _, _ in
-            Task { await reopen() }
+            Task { await refilter() }
         }
         .onChange(of: nav.deckCommand) { _, command in
             guard let command else { return }
@@ -315,6 +316,38 @@ struct DeckView: View {
         heat()
     }
 
+    /// The decided ones shown again, or hidden, staying on the same photo;
+    /// hidden, from the next one not decided.
+    private func refilter() async {
+        let old = photos
+        let here = index
+        let list = await store.photos(of: source, all: showDecided)
+        var place: [String: Int] = [:]
+        for (i, asset) in list.enumerated() { place[asset.localIdentifier] = i }
+        // What each photo decided here was before: its first decision's.
+        var first: [String: Choice] = [:]
+        for step in steps {
+            if case .decided(let asset, let was, _, _) = step, first[asset.localIdentifier] == nil {
+                first[asset.localIdentifier] = was
+            }
+        }
+        if showDecided {
+            var found = store.choices(list)
+            for (id, was) in first { found[id] = was }
+            before = found
+        } else {
+            before = [:]
+        }
+        let next = here < old.count ? old[here...].lazy.compactMap { place[$0.localIdentifier] }.first : nil
+        withAnimation(.snappy) {
+            photos = list
+            index = next ?? firstOpen(from: 0)
+            centered = index
+            drag = .zero
+        }
+        heat()
+    }
+
     private func reopen() async {
         opened = false
         await open()
@@ -342,6 +375,13 @@ struct DeckView: View {
     private var deck: some View {
         GeometryReader { g in
             ZStack {
+                // Behind the photo grown big, the rest darkens.
+                if zoomed {
+                    Color.black.opacity(0.85)
+                        .frame(width: g.size.width * 8, height: g.size.height * 8)
+                        .zIndex(Double(-index) - 0.5)
+                        .transition(.opacity)
+                }
                 ForEach(visible) { slot in
                     let i = slot.index
                     let top = i == index
@@ -353,10 +393,9 @@ struct DeckView: View {
                         top: top,
                         favorite: isFavorite(slot.asset),
                         was: choice(slot.asset),
-                        dim: dim(i),
-                        zoom: top ? zoom * pinch : 1,
-                        pan: top ? CGSize(width: pan.width + moving.width, height: pan.height + moving.height) : .zero)
-                        .scaleEffect(i > index + 1 ? 0.94 : i > index ? 0.97 : 1)
+                        dim: dim(i))
+                        // Pinched in, the one on top grows over the screen.
+                        .scaleEffect(top ? zoom * pinch : i > index + 1 ? 0.94 : i > index ? 0.97 : 1)
                         .rotationEffect(.degrees(top ? Double(drag.width / 24) : 0))
                         .offset(offset(slot, size: g.size))
                         .zIndex(Double(-i))
@@ -365,7 +404,8 @@ struct DeckView: View {
                 }
             }
             .frame(width: g.size.width, height: g.size.height)
-            .contentShape(Rectangle())
+            // Grown big, the whole screen moves it.
+            .contentShape(Rectangle().inset(by: zoomed ? -2000 : 0))
             // Alongside a video's own controls.
             .simultaneousGesture(swipe)
             .simultaneousGesture(magnify)
@@ -391,7 +431,9 @@ struct DeckView: View {
     /// The one on top follows the thumb; the one behind went where its
     /// decision sent it, or up if it was passed by.
     private func offset(_ slot: Slot, size: CGSize) -> CGSize {
-        if slot.index == index { return drag }
+        if slot.index == index {
+            return CGSize(width: drag.width + pan.width + moving.width, height: drag.height + pan.height + moving.height)
+        }
         guard slot.index < index else { return .zero }
         switch choice(slot.asset) {
         case .delete: return CGSize(width: -size.width * 1.6, height: 0)
@@ -442,8 +484,8 @@ struct DeckView: View {
             }
     }
 
-    /// Two fingers zoom the photo on top, as in Photos: up to 4 times, and
-    /// back to whole below its size.
+    /// Two fingers make the photo on top grow out of its card, over the
+    /// screen: up to 4 times, and back into the card below its size.
     private var magnify: some Gesture {
         MagnifyGesture()
             .onChanged { value in
@@ -475,7 +517,7 @@ struct DeckView: View {
         }
     }
 
-    /// Moved no farther than the zoomed photo's edges.
+    /// Moved no farther than the grown photo's edges.
     private func clamped(_ offset: CGSize) -> CGSize {
         guard index < photos.count else { return .zero }
         let size = photos[index].fitted(in: card)
@@ -989,9 +1031,6 @@ private struct PhotoCard: View {
     var was: Choice = .undecided
     /// How much darker it is, behind the one on top.
     var dim: Double = 0
-    /// Pinched in: how much, and where to.
-    var zoom: CGFloat = 1
-    var pan: CGSize = .zero
 
     /// Red marks, green keeps; waiting decides nothing, so gray.
     private var tint: Color { rise > 0 ? Color(uiColor: .systemGray) : lean < 0 ? .red : .green }
@@ -1002,14 +1041,13 @@ private struct PhotoCard: View {
         Group {
             if top && asset.mediaType == .video {
                 VideoCard(asset: asset, size: asset.fitted(in: size), target: size)
+                    // Above, clear of the player's own controls.
+                    .overlay(alignment: .topTrailing) { VideoBadge(asset: asset).allowsHitTesting(false) }
             } else {
                 PhotoImage(asset: asset, size: asset.fitted(in: size), fill: false, target: size)
-                    .overlay(alignment: .bottomTrailing) { VideoBadge(asset: asset).opacity(zoom > 1.01 ? 0 : 1) }
+                    .overlay(alignment: .bottomTrailing) { VideoBadge(asset: asset) }
             }
         }
-        // Inside the card, which stays where it is.
-        .scaleEffect(zoom)
-        .offset(pan)
         .overlay(alignment: .bottomLeading) { FavoriteBadge(on: favorite) }
         .overlay(alignment: .top) {
             if was != .undecided { DecidedTag(kept: was == .keep) }

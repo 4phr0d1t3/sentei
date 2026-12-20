@@ -17,6 +17,13 @@ struct PhotoImage: View {
     var target: CGSize?
     @State private var image: UIImage?
     @State private var request: PHImageRequestID?
+    /// Only the blurred one so far: the good one is still coming, maybe
+    /// from iCloud.
+    @State private var blurred = false
+    /// Still blurred after a moment: worth saying it is on its way.
+    @State private var slow = false
+    /// iCloud could not send it.
+    @State private var failed = false
 
     var body: some View {
         ZStack {
@@ -30,6 +37,29 @@ struct PhotoImage: View {
         }
         .frame(width: size.width, height: size.height)
         .clipped()
+        .overlay(alignment: .topLeading) {
+            // Only on big ones: decide on the photo, not on its blur.
+            if !fill && (slow || failed) {
+                Group {
+                    if failed {
+                        Image(systemName: "exclamationmark.icloud")
+                            .foregroundStyle(.white)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .frame(width: 32, height: 32)
+                .background(.black.opacity(0.55), in: Circle())
+                .padding(8)
+                .accessibilityHidden(true)
+            }
+        }
+        .task(id: blurred) {
+            slow = false
+            guard blurred else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { slow = blurred }
+        }
         .accessibilityElement()
         .accessibilityLabel(Text(label))
         .accessibilityAddTraits(.isImage)
@@ -38,6 +68,7 @@ struct PhotoImage: View {
         .onDisappear {
             cancel()
             image = nil
+            blurred = false
         }
     }
 
@@ -57,6 +88,7 @@ struct PhotoImage: View {
 
     private func load() {
         cancel()
+        failed = false
         let wanted = target ?? size
         guard wanted.width > 0, wanted.height > 0 else { return }
         request = store.images.requestImage(
@@ -64,8 +96,13 @@ struct PhotoImage: View {
             targetSize: Self.pixels(wanted, scale: scale),
             contentMode: fill ? .aspectFill : .aspectFit,
             options: Self.options()
-        ) { loaded, _ in
+        ) { loaded, info in
+            // On the main thread: the request is not synchronous.
             if let loaded { image = loaded }
+            let cancelled = info?[PHImageCancelledKey] as? Bool ?? false
+            guard !cancelled else { return }
+            blurred = loaded != nil && (info?[PHImageResultIsDegradedKey] as? Bool ?? false)
+            failed = info?[PHImageErrorKey] != nil
         }
     }
 
@@ -76,6 +113,23 @@ struct PhotoImage: View {
 
     private var label: String {
         asset.creationDate?.formatted(date: .long, time: .shortened) ?? String(localized: "No date")
+    }
+}
+
+/// A heart over the corner of a favorite, as in Photos.
+struct FavoriteBadge: View {
+    let asset: PHAsset
+
+    var body: some View {
+        if asset.isFavorite {
+            Image(systemName: "heart.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(.black.opacity(0.55), in: Circle())
+                .padding(6)
+                .accessibilityLabel(Text("Favorite"))
+        }
     }
 }
 
@@ -98,5 +152,46 @@ struct VideoBadge: View {
             .background(.black.opacity(0.55), in: Capsule())
             .padding(6)
         }
+    }
+}
+
+extension PHAsset {
+    /// Its own shape, as big as it fits in `box`.
+    func fitted(in box: CGSize) -> CGSize {
+        let (w, h) = (CGFloat(max(pixelWidth, 1)), CGFloat(max(pixelHeight, 1)))
+        let ratio = min(box.width / w, box.height / h)
+        return CGSize(width: w * ratio, height: h * ratio)
+    }
+}
+
+/// When a photo was taken, as the bar's title, as in Photos: the day, and
+/// the time under it; on one line where the bar is short (landscape).
+struct TakenTitle: View {
+    @Environment(\.verticalSizeClass) private var vertical
+    let date: Date?
+
+    var body: some View {
+        Group {
+            if let date {
+                if vertical == .compact {
+                    Text(date, format: .dateTime.day().month(.wide).year().hour().minute())
+                        .font(.headline)
+                } else {
+                    VStack(spacing: 0) {
+                        Text(date, format: .dateTime.day().month(.wide).year())
+                            .font(.headline)
+                        Text(date, format: .dateTime.hour().minute())
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text("No date").font(.headline)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }

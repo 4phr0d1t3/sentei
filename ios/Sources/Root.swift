@@ -42,6 +42,8 @@ final class Nav {
     var builds: [Tab: Int] = [:]
     /// The month being reviewed.
     var photosPath: [Month] = []
+    /// The marked photo open big (its `localIdentifier`).
+    var markedPath: [String] = []
     var settingsPath: [Page] = []
     var sheet: Sheet?
     /// iPhone Duo: the system's bars stand on the right, and ours join them
@@ -60,7 +62,7 @@ final class Nav {
     var canGoBack: Bool {
         switch tab {
         case .photos: !photosPath.isEmpty
-        case .marked: false
+        case .marked: !markedPath.isEmpty
         case .settings: !settingsPath.isEmpty
         }
     }
@@ -69,7 +71,7 @@ final class Nav {
         guard canGoBack else { return }
         switch tab {
         case .photos: photosPath.removeLast()
-        case .marked: break
+        case .marked: markedPath.removeLast()
         case .settings: settingsPath.removeLast()
         }
     }
@@ -138,6 +140,7 @@ struct RootView: View {
                     nav.builds[left, default: 0] += 1
                     if left == .settings { nav.settingsPath = [] }
                     if left == .photos { nav.photosPath = [] }
+                    if left == .marked { nav.markedPath = [] }
                 }
             }
         }
@@ -213,6 +216,7 @@ struct RootView: View {
 
 /// Apple's tab bar, at the bottom.
 struct TabLayout: View {
+    @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
 
     var body: some View {
@@ -222,6 +226,8 @@ struct TabLayout: View {
                 TabPage(tab: tab)
                     .id(nav.builds[tab, default: 0])
                     .tabItem { Label(tab.title, systemImage: tab.icon) }
+                    // None at 0.
+                    .badge(tab == .marked ? store.marked.count : 0)
                     .tag(tab)
             }
         }
@@ -257,7 +263,8 @@ struct Rail: View {
             if nav.canGoBack {
                 RoundButton(systemImage: "chevron.left", label: "Back") { nav.back() }
             }
-            if nav.tab == .marked && !store.marked.isEmpty {
+            // Not over one photo open big: it deletes them all.
+            if nav.tab == .marked && nav.markedPath.isEmpty && !store.marked.isEmpty {
                 RoundButton(systemImage: "trash", label: "Delete", tint: .red) { store.deleteMarked() }
             }
             Spacer(minLength: 0)
@@ -314,6 +321,12 @@ struct RailTabs: View {
                         Image(systemName: tab.icon)
                             .symbolVariant(tab == nav.tab ? .fill : .none)
                             .font(.title3)
+                            .overlay(alignment: .topTrailing) {
+                                if tab == .marked && !store.marked.isEmpty {
+                                    CountBadge(count: store.marked.count)
+                                        .offset(x: 9, y: -7)
+                                }
+                            }
                         if showLabels {
                             Text(tab.title)
                                 .font(.caption2.weight(.semibold))
@@ -381,6 +394,7 @@ struct RailTabs: View {
                 ForEach(tabs, id: \.self) { tab in
                     Button(tab.title) { nav.tab = tab }
                         .accessibilityAddTraits(tab == nav.tab ? .isSelected : [])
+                        .accessibilityValue(tab == .marked && !store.marked.isEmpty ? Text(store.marked.count, format: .number) : Text(verbatim: ""))
                 }
             }
         }
@@ -389,6 +403,22 @@ struct RailTabs: View {
     private func tab(at y: CGFloat) -> Tab {
         let i = Int(((y - margin + gap / 2) / pitch).rounded(.down))
         return tabs[min(max(i, 0), tabs.count - 1)]
+    }
+}
+
+/// A count over a tab's icon, as the system's tab bar shows it.
+struct CountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(verbatim: count > 99 ? "99+" : String(count))
+            .font(.caption2.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(.red, in: Capsule())
+            .fixedSize()
     }
 }
 
@@ -411,13 +441,15 @@ struct RoundButton: View {
     let label: LocalizedStringKey
     /// Filled with this color and a white icon: green saves, red removes.
     var tint: Color?
+    /// The system's by default; bigger for what is done most.
+    var size: CGFloat = RoundButton.size
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Glyph(name: systemImage, size: Self.size)
+            Glyph(name: systemImage, size: size)
                 .foregroundStyle(tint == nil ? Color.primary : Color.white)
-                .frame(width: Self.size, height: Self.size)
+                .frame(width: size, height: size)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

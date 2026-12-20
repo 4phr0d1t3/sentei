@@ -20,12 +20,16 @@ struct MonthsView: View {
                 }
             }
             .navigationTitle("Photos")
-            .navigationDestination(for: Month.self) { DeckView(month: $0) }
+            // Its own state per month: "Next month" replaces the one shown.
+            .navigationDestination(for: Month.self) { DeckView(month: $0).id($0.id) }
         }
     }
 
     private var months: some View {
         List {
+            if store.loaded && store.review.total > 0 {
+                Section { GalleryProgress(review: store.review) }
+            }
             if store.access == .limited {
                 Section {
                     Button("Choose more photos", systemImage: "photo.badge.plus") { chooseMore() }
@@ -168,6 +172,30 @@ struct MonthRow: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+}
+
+/// The whole gallery's review, over the months.
+private struct GalleryProgress: View {
+    @Environment(Store.self) private var store
+    let review: Review
+
+    private var part: Double { Double(review.decided) / Double(max(review.total, 1)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(Int(review.decided)) of \(Int(review.total)) reviewed")
+                Spacer(minLength: 8)
+                Text(part, format: .percent.precision(.fractionLength(0)))
+                    .foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+            ProgressView(value: part)
+                .tint(store.accent)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 

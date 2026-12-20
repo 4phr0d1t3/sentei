@@ -22,6 +22,12 @@ final class Store {
     /// The photos waiting to be deleted, newest first.
     private(set) var marked: [PHAsset] = []
     private(set) var review: Review
+    /// The user's own albums that take photos, as Photos orders them, the
+    /// ones used here first.
+    private(set) var albums: [PHAssetCollection] = []
+    /// Albums used here, last used first (`localIdentifier`); only while
+    /// the app runs.
+    @ObservationIgnored private var usedAlbums: [String] = []
     /// What could not be saved or deleted, for the alert.
     var error: String?
 
@@ -38,8 +44,10 @@ final class Store {
     /// it. It reads each photo only when asked for it.
     @ObservationIgnored private var fetched: PHFetchResult<PHAsset>?
     @ObservationIgnored private var observer: LibraryObserver?
-    /// Only the last reload started shows its result.
-    @ObservationIgnored private var reloads = 0
+    /// A reload is reading the gallery: changes meanwhile wait for it.
+    @ObservationIgnored private var reading = false
+    /// The gallery changed while it was being read: read it once more.
+    @ObservationIgnored private var readAgain = false
     /// Decisions are saved here, one after another: each waits for the disk,
     /// which would make swiping stutter on the main thread.
     @ObservationIgnored private let saving = DispatchQueue(label: "saving", qos: .userInitiated)
@@ -88,10 +96,14 @@ final class Store {
     }
 
     /// Reads the gallery again: off the main thread, since a big one takes a
-    /// moment.
+    /// moment. One read at a time: the many changes iCloud makes while it
+    /// syncs become one more read, not one each.
     func reload() {
-        reloads += 1
-        let turn = reloads
+        guard !reading else {
+            readAgain = true
+            return
+        }
+        reading = true
         DispatchQueue.global(qos: .userInitiated).async {
             let options = PHFetchOptions()
             options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
@@ -106,12 +118,16 @@ final class Store {
             }
             let all = photos
             DispatchQueue.main.async {
-                guard turn == self.reloads else { return }
                 // Together, so positions always match the photos they mean.
                 self.fetched = found
                 self.library.load(photos: all)
                 self.show()
                 self.loaded = true
+                self.reading = false
+                if self.readAgain {
+                    self.readAgain = false
+                    self.reload()
+                }
             }
         }
     }
@@ -181,6 +197,79 @@ final class Store {
                 } else if let error, (error as? PHPhotosError)?.code != .userCancelled {
                     self.error = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    // MARK: Albums
+
+    /// Reads the albums again: when a deck opens, and after making one (it
+    /// goes first). Not on every change: an album moving under the thumb
+    /// would take the wrong photos.
+    func readAlbums() {
+        let found = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        var list: [PHAssetCollection] = []
+        list.reserveCapacity(found.count)
+        found.enumerateObjects { album, _, _ in
+            if album.canPerform(.addContent) { list.append(album) }
+        }
+        let used = usedAlbums
+        func rank(_ a: PHAssetCollection) -> Int { used.firstIndex(of: a.localIdentifier) ?? used.count }
+        // Stable: the rest keep Photos' order.
+        albums = list.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+    }
+
+    /// Puts a photo in an album. iOS does not ask: the photo is not changed.
+    func add(_ asset: PHAsset, to album: PHAssetCollection) {
+        used(album.localIdentifier)
+        change {
+            PHAssetCollectionChangeRequest(for: album)?.addAssets([asset] as NSArray)
+        }
+    }
+
+    /// Takes a photo out of an album (undo): the photo stays in the library.
+    func remove(_ asset: PHAsset, fromAlbum id: String) {
+        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
+        else { return }
+        change {
+            PHAssetCollectionChangeRequest(for: album)?.removeAssets([asset] as NSArray)
+        }
+    }
+
+    /// Makes an album with a photo in it, and answers with the album's
+    /// identifier, for undo.
+    func createAlbum(_ name: String, with asset: PHAsset, done: @escaping (String) -> Void) {
+        // Filled in by the change, read when it is done.
+        final class Made { var id: String? }
+        let made = Made()
+        PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: name)
+            request.addAssets([asset] as NSArray)
+            made.id = request.placeholderForCreatedAssetCollection.localIdentifier
+        } completionHandler: { ok, error in
+            DispatchQueue.main.async {
+                if ok, let id = made.id {
+                    self.used(id)
+                    done(id)
+                } else if let error {
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func used(_ id: String) {
+        usedAlbums.removeAll { $0 == id }
+        usedAlbums.insert(id, at: 0)
+    }
+
+    private func change(_ request: @escaping @Sendable () -> Void) {
+        PHPhotoLibrary.shared().performChanges(request) { ok, error in
+            if !ok, let error {
+                let text = error.localizedDescription
+                DispatchQueue.main.async { self.error = text }
             }
         }
     }

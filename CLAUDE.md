@@ -19,7 +19,7 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 
 - Rust: compila; pruebas, `clippy` y benchmarks pasan.
 - Swift: compila sin advertencias con Xcode 27.1 (workflow sin "upload", unos 5 minutos). **Todavía no se ha abierto en un iPhone**: falta probar todo el uso real.
-- TestFlight: falta la firma (paso 1 del plan).
+- TestFlight: firma y secretos listos; 1.0.0 (2) subida el 19 de diciembre de 2026.
 - El ícono (`ios/icon/sentei.svg`) es provisional.
 - Las traducciones nuevas (todas menos las que vienen de Tally) no las ha revisado un nativo.
 
@@ -61,10 +61,9 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 
 ## Plan
 
-1. Firma: App ID, perfil "Sentei App Store" y app en App Store Connect; secretos del repo `IOS_P12_BASE64`, `IOS_P12_PASSWORD`, `IOS_PROFILE_BASE64` y `ASC_KEY_P8`. El certificado y la llave de API son los mismos de Tally; el perfil es nuevo.
-2. Probar en el iPhone: fluidez con muchas fotos, fotos que solo están en iCloud, y el bloqueo mientras iOS pide confirmar.
-3. Ver videos y acercar fotos en el mazo.
-4. Volver a revisar un mes ya terminado.
-5. Capturas de pantalla, videos largos y fotos parecidas.
-6. Espacio liberado: PhotoKit no da el tamaño de los archivos con un API público; buscar cómo.
-7. Ícono final, textos de la App Store y publicación.
+1. Probar en el iPhone: fluidez con muchas fotos, fotos que solo están en iCloud, y el bloqueo mientras iOS pide confirmar.
+2. Ver videos y acercar fotos en el mazo.
+3. Volver a revisar un mes ya terminado.
+4. Capturas de pantalla, videos largos y fotos parecidas.
+5. Espacio liberado: PhotoKit no da el tamaño de los archivos con un API público; buscar cómo.
+6. Ícono final, textos de la App Store y publicación.

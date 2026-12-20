@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Datelike, Local, TimeZone};
-use sentei_core::{Decision, Flag, Key, Marks, Settings};
+use sentei_core::{Albums, Decision, Flag, Key, Marks, Settings};
 
 use crate::error::Result;
 use crate::model::{Choice, Month, Photo, Prefs, Progress, Review};
@@ -19,6 +19,7 @@ pub struct Library {
 struct State {
     marks: Marks,
     settings: Settings,
+    albums: Albums,
     photos: Vec<Entry>,
     /// Where each photo is in `photos`.
     index: HashMap<Key, u32>,
@@ -51,6 +52,7 @@ impl Library {
             state: Mutex::new(State {
                 marks: Marks::open(dir.join("marks.sti"))?,
                 settings: Settings::open(dir.join("settings.sti"))?,
+                albums: Albums::open(dir.join("albums.sti"))?,
                 photos: Vec::new(),
                 index: HashMap::new(),
             }),
@@ -149,6 +151,22 @@ impl Library {
         ids.iter()
             .map(|id| s.marks.get(Key::of(id)).into())
             .collect()
+    }
+
+    /// Counts one more photo added to this album, now.
+    ///
+    /// # Errors
+    /// I/O failures.
+    pub fn album_used(&self, id: String) -> Result<()> {
+        let now = chrono::Utc::now().timestamp();
+        Ok(self.lock().albums.used(Key::of(&id), now)?)
+    }
+
+    /// The positions of these albums in the order to show them: the last
+    /// used, then the most used, then the never used in the order given.
+    pub fn album_order(&self, ids: Vec<String>) -> Vec<u32> {
+        let keys: Vec<Key> = ids.iter().map(|id| Key::of(id)).collect();
+        self.lock().albums.order(&keys)
     }
 
     /// Starts these photos' review again: the kept ones are to review once

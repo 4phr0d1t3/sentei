@@ -138,6 +138,14 @@ fn collections_resets_and_prefs() {
     assert_eq!(lib.reset_all().unwrap(), 2);
     assert_eq!(lib.review().decided, 1);
 
+    // Albums: the last used first, then the most used, then the rest.
+    let albums = || vec!["x".to_owned(), "y".to_owned(), "z".to_owned()];
+    assert_eq!(lib.album_order(albums()), [0, 1, 2]);
+    lib.album_used("y".to_owned()).unwrap();
+    lib.album_used("y".to_owned()).unwrap();
+    lib.album_used("z".to_owned()).unwrap();
+    assert_eq!(lib.album_order(albums()), [2, 1, 0]);
+
     // Preferences: the defaults, then saved.
     let mut prefs = lib.prefs();
     assert!(prefs.keep_on_favorite && prefs.keep_on_album && !prefs.oldest_first);

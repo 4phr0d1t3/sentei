@@ -47,6 +47,9 @@ struct DeckView: View {
     @State private var favored: [String: Bool] = [:]
     /// The album a photo just went into, shown for a moment.
     @State private var flashed: String?
+    /// The albums each photo is in (`localIdentifier`), read when it comes
+    /// on top and kept up to date here.
+    @State private var inAlbums: [String: Set<String>] = [:]
     /// Asking for a new album's name.
     @State private var naming = false
     @State private var albumName = ""
@@ -71,6 +74,8 @@ struct DeckView: View {
         case decided(PHAsset, was: Choice, at: Int, also: Also)
         /// Put in this album, not kept: undo takes it out.
         case added(String, PHAsset)
+        /// Taken out of this album: undo puts it back.
+        case removed(String, PHAsset)
         /// Sent to the end of the deck from here.
         case later(PHAsset, at: Int)
         /// The deck from here shuffled: its order before.
@@ -128,6 +133,38 @@ struct DeckView: View {
     }
 
     private func isFavorite(_ asset: PHAsset) -> Bool { favored[asset.localIdentifier] ?? asset.isFavorite }
+
+    /// The photo on top.
+    private var topID: String? { index < photos.count ? photos[index].localIdentifier : nil }
+
+    /// The albums the photo on top is in.
+    private var topAlbums: Set<String> { topID.flatMap { inAlbums[$0] } ?? [] }
+
+    /// The albums a photo is in, by name: the first as `store.albums`
+    /// orders them, and how many more.
+    private func albumsTag(_ asset: PHAsset) -> (name: String, more: Int, all: [String])? {
+        guard let ids = inAlbums[asset.localIdentifier], !ids.isEmpty else { return nil }
+        let names = store.albums.filter { ids.contains($0.localIdentifier) }.map { $0.localizedTitle ?? "" }
+        guard let first = names.first else { return nil }
+        return (first, names.count - 1, names)
+    }
+
+    /// Reads which albums the photo on top is in, the first time it comes;
+    /// after that, what is done here keeps it.
+    private func readMembership() {
+        guard let id = topID, inAlbums[id] == nil else { return }
+        inAlbums[id] = store.albumIDs(containing: photos[index])
+    }
+
+    private func setAlbum(_ album: String, of asset: PHAsset, _ on: Bool) {
+        withAnimation(.snappy) {
+            if on {
+                inAlbums[asset.localIdentifier, default: []].insert(album)
+            } else {
+                inAlbums[asset.localIdentifier]?.remove(album)
+            }
+        }
+    }
 
     /// How far a photo has to be dragged, or thrown, to decide.
     private static let far: CGFloat = 100
@@ -245,7 +282,7 @@ struct DeckView: View {
             Text("The photos you kept are to review again. Marked ones stay marked.")
         }
         .sheet(isPresented: $sheet) {
-            AlbumSheet(flashed: flashed, canUndo: !steps.isEmpty, add: add, create: createAlbum, undo: undo)
+            AlbumSheet(flashed: flashed, inside: topAlbums, canUndo: !steps.isEmpty, tap: tap, create: createAlbum, undo: undo)
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationContentInteraction(.scrolls)
@@ -259,6 +296,7 @@ struct DeckView: View {
                 .environment(store)
                 .tint(store.accent)
         }
+        .onChange(of: topID, initial: true) { readMembership() }
         .onChange(of: index) { _, new in
             if centered != new { withAnimation(.snappy) { centered = new } }
             zoom = 1
@@ -392,6 +430,7 @@ struct DeckView: View {
                         rise: top && rising ? -drag.height / Self.far : 0,
                         top: top,
                         favorite: isFavorite(slot.asset),
+                        albums: top ? albumsTag(slot.asset) : nil,
                         was: choice(slot.asset),
                         dim: dim(i))
                         // Pinched in, the one on top grows over the screen.
@@ -731,7 +770,9 @@ struct DeckView: View {
         case .decided(let asset, let was, let at, let also):
             let id = asset.localIdentifier
             switch also {
-            case .album(let album): store.remove(asset, fromAlbum: album)
+            case .album(let album):
+                store.remove(asset, fromAlbum: album)
+                setAlbum(album, of: asset, false)
             case .favorite:
                 favored[id] = false
                 store.setFavorite(asset, false)
@@ -751,6 +792,12 @@ struct DeckView: View {
             }
         case .added(let id, let asset):
             store.remove(asset, fromAlbum: id)
+            setAlbum(id, of: asset, false)
+            show(asset)
+        case .removed(let id, let asset):
+            store.putBack(asset, inAlbum: id)
+            setAlbum(id, of: asset, true)
+            show(asset)
         case .later(let asset, let at):
             guard let i = photos.lastIndex(of: asset) else { return }
             withAnimation(.snappy(duration: 0.3)) {
@@ -768,6 +815,12 @@ struct DeckView: View {
         }
     }
 
+    /// Brings a photo still in the deck back on top.
+    private func show(_ asset: PHAsset) {
+        guard let i = photos.firstIndex(of: asset), i != index else { return }
+        withAnimation(.snappy(duration: 0.3)) { index = i }
+    }
+
     /// Makes the photo on top a favorite, or not; a new favorite is kept if
     /// so chosen.
     private func toggleFavorite() {
@@ -782,7 +835,7 @@ struct DeckView: View {
     // MARK: Albums
 
     private func strip(margins: Bool) -> some View {
-        AlbumStrip(flashed: flashed, margins: margins, add: add) {
+        AlbumStrip(flashed: flashed, inside: topAlbums, margins: margins, tap: tap) {
             albumName = ""
             naming = true
         }
@@ -790,15 +843,24 @@ struct DeckView: View {
     }
 
     /// One tap: the photo goes in the album, and, if so chosen, is kept and
-    /// the next one comes.
-    private func add(_ album: PHAssetCollection) {
+    /// the next one comes. If it is already in it, it comes out.
+    private func tap(_ album: PHAssetCollection) {
         guard index < photos.count else { return }
         let asset = photos[index]
+        let id = album.localIdentifier
+        if topAlbums.contains(id) {
+            store.remove(asset, fromAlbum: id)
+            setAlbum(id, of: asset, false)
+            steps.append(.removed(id, asset))
+            if flashed == id { flashed = nil }
+            return
+        }
         store.add(asset, to: album)
-        added(asset, to: album.localIdentifier)
+        added(asset, to: id)
     }
 
     private func added(_ asset: PHAsset, to id: String) {
+        setAlbum(id, of: asset, true)
         if store.prefs.keepOnAlbum {
             decide(.keep, also: .album(id))
         } else {
@@ -1027,6 +1089,8 @@ private struct PhotoCard: View {
     var rise: CGFloat = 0
     var top = false
     var favorite = false
+    /// The albums it is in: the first one's name, and how many more.
+    var albums: (name: String, more: Int, all: [String])?
     /// What was decided about it, here or before.
     var was: Choice = .undecided
     /// How much darker it is, behind the one on top.
@@ -1049,6 +1113,9 @@ private struct PhotoCard: View {
             }
         }
         .overlay(alignment: .bottomLeading) { FavoriteBadge(on: favorite) }
+        .overlay(alignment: .topLeading) {
+            if let albums { AlbumsBadge(name: albums.name, more: albums.more, all: albums.all) }
+        }
         .overlay(alignment: .top) {
             if was != .undecided { DecidedTag(kept: was == .keep) }
         }
@@ -1068,6 +1135,37 @@ private struct PhotoCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+    }
+}
+
+/// The albums a photo is in: the first one's name, and "+2" for two more.
+private struct AlbumsBadge: View {
+    let name: String
+    let more: Int
+    let all: [String]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "rectangle.stack")
+            Text(name)
+                .lineLimit(1)
+            if more > 0 {
+                Text(verbatim: "+\(more)")
+                    .monospacedDigit()
+                    .layoutPriority(1)
+            }
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.55), in: Capsule())
+        .frame(maxWidth: 180, alignment: .leading)
+        .padding(6)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("In \(all.formatted(.list(type: .and)))"))
+        .transition(.opacity)
     }
 }
 
@@ -1146,8 +1244,10 @@ private struct AlbumSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// The album a photo just went into.
     let flashed: String?
+    /// The albums the photo is in: a tap takes it out.
+    let inside: Set<String>
     let canUndo: Bool
-    let add: (PHAssetCollection) -> Void
+    let tap: (PHAssetCollection) -> Void
     let create: (String) -> Void
     let undo: () -> Void
     @State private var search = ""
@@ -1155,6 +1255,10 @@ private struct AlbumSheet: View {
     @State private var name = ""
 
     private var typed: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func hint(_ isIn: Bool) -> Text {
+        albumHint(isIn: isIn, keeps: store.prefs.keepOnAlbum)
+    }
 
     private var matches: [PHAssetCollection] {
         typed.isEmpty ? store.albums : store.albums.filter { ($0.localizedTitle ?? "").localizedStandardContains(typed) }
@@ -1184,8 +1288,9 @@ private struct AlbumSheet: View {
                     }
                 }
                 ForEach(matches, id: \.localIdentifier) { album in
+                    let isIn = inside.contains(album.localIdentifier)
                     Button {
-                        add(album)
+                        tap(album)
                     } label: {
                         HStack(spacing: 12) {
                             Group {
@@ -1201,18 +1306,17 @@ private struct AlbumSheet: View {
                                 .foregroundStyle(Color.primary)
                                 .lineLimit(1)
                             Spacer(minLength: 8)
-                            if album.localIdentifier == flashed {
+                            if isIn || album.localIdentifier == flashed {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(.tint)
                                     .transition(.scale)
                             }
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint(
-                        store.prefs.keepOnAlbum
-                            ? Text("Adds the photo to this album and keeps it.") : Text("Adds the photo to this album."))
+                    .accessibilityAddTraits(isIn ? .isSelected : [])
+                    .accessibilityHint(hint(isIn))
                 }
             }
             .listStyle(.plain)
@@ -1295,18 +1399,26 @@ struct DeckSettingsSections: View {
     }
 }
 
+/// What a tap on an album does.
+private func albumHint(isIn: Bool, keeps: Bool) -> Text {
+    if isIn { return Text("Takes the photo out of this album.") }
+    return keeps ? Text("Adds the photo to this album and keeps it.") : Text("Adds the photo to this album.")
+}
+
 /// The albums under the photo, as Slidebox and Photos' own pickers do it in
-/// one row: a tap puts the photo in one and keeps it; the first one makes a
-/// new album.
+/// one row: a tap puts the photo in one and keeps it, or takes it out of
+/// one it is in (checked); the first one makes a new album.
 private struct AlbumStrip: View {
     @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
     /// The album a photo just went into.
     let flashed: String?
+    /// The albums the photo is in: a tap takes it out.
+    let inside: Set<String>
     /// The list's margins inside the row, so it scrolls to the screen's
     /// edges (not where the row is already inside them).
     let margins: Bool
-    let add: (PHAssetCollection) -> Void
+    let tap: (PHAssetCollection) -> Void
     let create: () -> Void
 
     var body: some View {
@@ -1316,15 +1428,24 @@ private struct AlbumStrip: View {
                     Label("New album", systemImage: "plus")
                 }
                 ForEach(store.albums, id: \.localIdentifier) { album in
-                    let done = album.localIdentifier == flashed
-                    Button {
-                        add(album)
+                    let isIn = inside.contains(album.localIdentifier)
+                    let done = isIn || album.localIdentifier == flashed
+                    let button = Button {
+                        tap(album)
                     } label: {
                         Label(album.localizedTitle ?? "", systemImage: done ? "checkmark" : "rectangle.stack")
                             .contentTransition(.symbolEffect(.replace))
                     }
-                    .tint(done ? Color.green : nil)
-                    .accessibilityHint(Text(store.prefs.keepOnAlbum ? "Adds the photo to this album and keeps it." : "Adds the photo to this album."))
+                    // In it: filled, as a chosen one.
+                    Group {
+                        if done {
+                            button.buttonStyle(.borderedProminent)
+                        } else {
+                            button
+                        }
+                    }
+                    .accessibilityAddTraits(isIn ? .isSelected : [])
+                    .accessibilityHint(albumHint(isIn: isIn, keeps: store.prefs.keepOnAlbum))
                 }
             }
             .font(.subheadline.weight(.medium))

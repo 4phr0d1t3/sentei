@@ -22,12 +22,9 @@ final class Store {
     /// The photos waiting to be deleted, newest first.
     private(set) var marked: [PHAsset] = []
     private(set) var review: Review
-    /// The user's own albums that take photos, as Photos orders them, the
-    /// ones used here first.
+    /// The user's own albums that take photos: the last used here first,
+    /// then the most used, then the rest as Photos orders them.
     private(set) var albums: [PHAssetCollection] = []
-    /// Albums used here, last used first (`localIdentifier`); only while
-    /// the app runs.
-    @ObservationIgnored private var usedAlbums: [String] = []
     /// What could not be saved or deleted, for the alert.
     var error: String?
     /// The order and filters, the deck's settings, and the month reviewed
@@ -424,12 +421,19 @@ final class Store {
         found.enumerateObjects { album, _, _ in
             if album.canPerform(.addContent) { list.append(album) }
         }
-        let used = usedAlbums
-        func rank(_ a: PHAssetCollection) -> Int { used.firstIndex(of: a.localIdentifier) ?? used.count }
-        // Stable: the rest keep Photos' order.
-        albums = list.enumerated()
-            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
-            .map(\.element)
+        let ids = list.map(\.localIdentifier)
+        let order = saving.sync { library.albumOrder(ids: ids) }
+        albums = order.map { list[Int($0)] }
+    }
+
+    /// The albums of `albums` this photo is in (`localIdentifier`).
+    func albumIDs(containing asset: PHAsset) -> Set<String> {
+        let found = PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
+        var ids = Set<String>()
+        found.enumerateObjects { album, _, _ in
+            if album.assetCollectionSubtype == .albumRegular { ids.insert(album.localIdentifier) }
+        }
+        return ids
     }
 
     /// Makes a photo a favorite, or not. It changes the photo, so iOS may
@@ -458,13 +462,26 @@ final class Store {
         }
     }
 
-    /// Takes a photo out of an album (undo): the photo stays in the library.
+    /// Takes a photo out of an album: the photo stays in the library.
     func remove(_ asset: PHAsset, fromAlbum id: String) {
-        guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
-        else { return }
+        guard let album = album(id) else { return }
         change {
             PHAssetCollectionChangeRequest(for: album)?.removeAssets([asset] as NSArray)
         }
+    }
+
+    /// Puts a photo back in an album it was taken out of (undo); it does not
+    /// count as a use.
+    func putBack(_ asset: PHAsset, inAlbum id: String) {
+        guard let album = album(id) else { return }
+        change {
+            PHAssetCollectionChangeRequest(for: album)?.addAssets([asset] as NSArray)
+        }
+    }
+
+    private func album(_ id: String) -> PHAssetCollection? {
+        albums.first { $0.localIdentifier == id }
+            ?? PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
     }
 
     /// Makes an album, with a photo in it or empty, and answers with the
@@ -490,9 +507,16 @@ final class Store {
         }
     }
 
+    /// Counts the use, to order the albums next time.
     private func used(_ id: String) {
-        usedAlbums.removeAll { $0 == id }
-        usedAlbums.insert(id, at: 0)
+        saving.async {
+            do {
+                try self.library.albumUsed(id: id)
+            } catch {
+                let text = error.localizedDescription
+                DispatchQueue.main.async { self.error = text }
+            }
+        }
     }
 
     private func change(_ request: @escaping @Sendable () -> Void) {

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- $(...) values come from ios/project.yml when Xcode builds. -->
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>Sentei</string>
+	<!-- Under the icon; the App Store name is "Sentei Photos". -->
+	<key>CFBundleDisplayName</key>
+	<string>Sentei</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<!-- Translations are in Resources/Localizable.xcstrings. -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>es</string>
+		<string>pt-BR</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>it</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>zh-Hans</string>
+	</array>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<!-- A plain launch screen, without a storyboard. -->
+	<key>UILaunchScreen</key>
+	<dict/>
+	<!-- All four: App Store Connect rejects the upload otherwise (code 90474,
+	     multitasking). iPhones without a home button ignore upside down. -->
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<!-- The gallery: to show the photos and delete the ones marked. Both
+	     texts are translated in each InfoPlist.strings. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Sentei shows your photos so you can choose which to keep and which to delete. They never leave your iPhone.</string>
+	<!-- With access to only some photos, the app offers to choose more
+	     itself, instead of iOS asking on every launch. -->
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
+	<!-- The lock in Settings. -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Sentei uses Face ID to keep your photos private.</string>
+	<!-- Everything stays on the device; no encryption to declare. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>

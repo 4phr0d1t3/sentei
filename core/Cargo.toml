@@ -1,0 +1,14 @@
+[package]
+name = "sentei-core"
+description = "What the user decided about each photo, and its local storage. No UI, no runtime dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+criterion = "0.7"
+
+[[bench]]
+name = "marks"
+harness = false

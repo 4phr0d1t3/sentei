@@ -1,0 +1,23 @@
+[package]
+name = "sentei-ffi"
+description = "The Rust side of the iPhone app: the core plus the logic the screens need, exposed to Swift with UniFFI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "sentei_ffi"
+# staticlib: linked into the iPhone app. lib: for tests.
+crate-type = ["staticlib", "lib"]
+
+[[bin]]
+# Writes the Swift bindings: see ios/build-rust.sh.
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
+[dependencies]
+sentei-core = { path = "../core" }
+# Local time zone for "which month is this photo in".
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uniffi = { version = "0.33", features = ["cli"] }

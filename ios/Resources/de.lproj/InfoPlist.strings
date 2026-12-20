@@ -1,0 +1,8 @@
+/* Name under the icon. Its presence also declares the language to Xcode. */
+"CFBundleDisplayName" = "Sentei";
+
+/* The gallery. */
+"NSPhotoLibraryUsageDescription" = "Sentei zeigt deine Fotos, damit du auswählen kannst, welche du behältst und welche du löschst. Sie verlassen nie dein iPhone.";
+
+/* The lock in Settings. */
+"NSFaceIDUsageDescription" = "Sentei verwendet Face ID, um deine Fotos privat zu halten.";

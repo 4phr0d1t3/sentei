@@ -1,0 +1,122 @@
+# Builds the app for iPhone on a macOS machine in the cloud. Only by hand
+# (Actions > iOS > Run workflow), since each run costs macOS minutes:
+# - without "upload", it only checks that everything compiles, with no
+#   signing: it needs no secrets;
+# - with it, it signs the app for the App Store and uploads it to TestFlight.
+#   The certificate, profile and API key are repository secrets; the IDs below
+#   are not secret.
+name: iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign and upload to TestFlight
+        type: boolean
+        default: false
+
+env:
+  ASC_KEY_ID: 53KZY47Q3B
+  ASC_ISSUER_ID: bf1e9eb6-e96c-4272-803a-155fa4ae6ec2
+
+jobs:
+  iphone:
+    # GitHub names its Mac images after Xcode: this one has Xcode 27, whose
+    # iOS 27.1 SDK lets iPhone Duo run the app full screen instead of in a
+    # compatibility box (and App Store Connect requires it from April 2027).
+    # Its default Xcode is a release, never a beta, which the App Store
+    # rejects; the other ones installed are not picked.
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode in use
+        run: |
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+
+      - name: Rust for iPhone
+        run: rustup target add aarch64-apple-ios
+
+      - name: Cache Rust builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ios-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ios-
+
+      # The library and its Swift side. Outside Xcode, so Xcode's environment
+      # does not reach the build scripts of Rust crates (they compile for the
+      # Mac itself).
+      - name: Build Rust
+        run: sh ios/build-rust.sh
+
+      - name: Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec ios/project.yml
+
+      - name: Compile without signing
+        if: ${{ !inputs.upload }}
+        run: |
+          xcodebuild build \
+            -project ios/Sentei.xcodeproj \
+            -scheme Sentei \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Signing certificate and profile
+        if: ${{ inputs.upload }}
+        env:
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          printf '%s' "$IOS_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$IOS_P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain"
+
+          profile="$RUNNER_TEMP/profile.mobileprovision"
+          printf '%s' "$IOS_PROFILE_BASE64" | base64 --decode > "$profile"
+          uuid=$(security cms -D -i "$profile" | plutil -extract UUID raw -)
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$profile" "$dir/$uuid.mobileprovision"
+          done
+
+      - name: Archive
+        if: ${{ inputs.upload }}
+        run: |
+          xcodebuild archive \
+            -project ios/Sentei.xcodeproj \
+            -scheme Sentei \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Sentei.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }}
+
+      - name: Upload to TestFlight
+        if: ${{ inputs.upload }}
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Sentei.xcarchive" \
+            -exportOptionsPlist ios/ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export" \
+            -authenticationKeyPath "$key" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"

@@ -121,6 +121,10 @@ fn collections_resets_and_prefs() {
     assert_eq!(lib.photos_of(album.clone(), true), [2, 0]);
     assert_eq!(lib.month_photos(2026, 12, true), [0, 1]);
     assert_eq!(lib.choice("c".to_owned()), Choice::Keep);
+    assert_eq!(
+        lib.choices(vec!["a".to_owned(), "c".to_owned(), "z".to_owned()]),
+        [Choice::Delete, Choice::Keep, Choice::Undecided]
+    );
 
     // Starting again: the kept one is to review; the marked one stays.
     assert_eq!(lib.reset(album).unwrap(), 1);
@@ -139,6 +143,7 @@ fn collections_resets_and_prefs() {
     assert!(prefs.keep_on_favorite && prefs.keep_on_album && !prefs.oldest_first);
     prefs.oldest_first = true;
     prefs.keep_on_album = false;
+    prefs.hide_strip = true;
     prefs.last_year = 2026;
     prefs.last_month = 11;
     lib.set_prefs(prefs).unwrap();

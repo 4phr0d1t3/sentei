@@ -143,6 +143,14 @@ impl Library {
         self.lock().marks.get(Key::of(&id)).into()
     }
 
+    /// What the user decided about each photo, in the order given.
+    pub fn choices(&self, ids: Vec<String>) -> Vec<Choice> {
+        let s = self.lock();
+        ids.iter()
+            .map(|id| s.marks.get(Key::of(id)).into())
+            .collect()
+    }
+
     /// Starts these photos' review again: the kept ones are to review once
     /// more; the marked ones stay marked. Answers how many changed.
     ///
@@ -263,7 +271,8 @@ impl Library {
             show_decided: f(Flag::ShowDecided),
             keep_on_favorite: !f(Flag::NoKeepOnFavorite),
             keep_on_album: !f(Flag::NoKeepOnAlbum),
-            side_albums: f(Flag::SideAlbums),
+            album_sheet: f(Flag::AlbumSheet),
+            hide_strip: f(Flag::HideStrip),
             last_year,
             last_month,
         }
@@ -283,7 +292,8 @@ impl Library {
             (Flag::ShowDecided, prefs.show_decided),
             (Flag::NoKeepOnFavorite, !prefs.keep_on_favorite),
             (Flag::NoKeepOnAlbum, !prefs.keep_on_album),
-            (Flag::SideAlbums, prefs.side_albums),
+            (Flag::AlbumSheet, prefs.album_sheet),
+            (Flag::HideStrip, prefs.hide_strip),
         ])?;
         if s.settings.last_month() != (prefs.last_year, prefs.last_month) {
             s.settings

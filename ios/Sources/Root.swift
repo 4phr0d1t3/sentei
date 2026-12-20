@@ -64,6 +64,17 @@ final class Nav {
     /// our own this wide is kept clear, mirrored on the left (0 otherwise).
     var reserved: CGFloat = 0
     var railOnLeft: Bool { reserved > 0 }
+    /// Asked of the open deck from the Duo's column or its menu.
+    var deckCommand: DeckCommand?
+
+    /// The open deck's reset, by what it reviews; nil when no deck is open.
+    var deckReset: LocalizedStringKey? {
+        switch tab {
+        case .photos: photosPath.isEmpty ? nil : "Reset month"
+        case .collections: collectionsPath.last.map { set -> LocalizedStringKey in set.isAlbum ? "Reset album" : "Reset collection" }
+        default: nil
+        }
+    }
 
     var canGoBack: Bool {
         switch tab {
@@ -273,12 +284,16 @@ struct Rail: View {
             if nav.canGoBack {
                 RoundButton(systemImage: "chevron.left", label: "Back") { nav.back() }
             }
+            if let reset = nav.deckReset {
+                RoundButton(systemImage: "shuffle", label: "Shuffle") { nav.deckCommand = .shuffle }
+                RoundMenu(systemImage: "ellipsis", label: "More") { DeckMenu(resetTitle: reset) }
+            }
             if nav.tab == .photos && nav.photosPath.isEmpty && store.canRead {
                 RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Sort and filter") { MonthsMenu() }
             }
             if nav.tab == .collections && nav.collectionsPath.isEmpty && store.canRead {
-                RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Filter") { CollectionsMenu() }
                 RoundButton(systemImage: "plus", label: "New album") { nav.newAlbum = true }
+                RoundMenu(systemImage: "line.3.horizontal.decrease", label: "Filter") { CollectionsMenu() }
             }
             // Not over one photo open big: it deletes them all.
             if nav.tab == .marked && nav.markedPath.isEmpty && !store.marked.isEmpty {

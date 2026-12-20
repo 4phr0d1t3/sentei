@@ -8,10 +8,15 @@ enum DeckSource: Hashable {
     case set(PhotoSet)
 }
 
+/// What the Duo's column, or the deck's menu, asks of the open deck.
+enum DeckCommand {
+    case shuffle, reset, settings
+}
+
 /// Photos to review, as a deck: swipe right to keep one, left to mark it to
-/// delete, up to see it again at the end, or use the buttons. Each decision
-/// is saved at once, so leaving halfway loses nothing; sending one for
-/// later, shuffling or bringing one forward is not saved.
+/// delete, up to see it again at the end. The strip under it moves through
+/// the deck. Each decision is saved at once, so leaving halfway loses
+/// nothing; sending one for later or shuffling is not saved.
 struct DeckView: View {
     @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
@@ -20,17 +25,20 @@ struct DeckView: View {
     let source: DeckSource
 
     @State private var photos: [PHAsset] = []
-    /// What was decided here: one per photo behind the current one.
-    @State private var choices: [Choice] = []
+    /// The photo on top.
+    @State private var index = 0
+    /// The strip's photo in the middle: moving the strip moves the deck.
+    @State private var centered: Int?
+    /// What was decided here, by photo.
+    @State private var decided: [String: Choice] = [:]
+    /// What the user had decided before, when the deck also shows those.
+    @State private var before: [String: Choice] = [:]
     /// Everything done here, last one last: what undo takes back.
     @State private var steps: [Step] = []
     @State private var drag: CGSize = .zero
     @State private var opened = false
     /// The photos loading ahead.
     @State private var warm: [PHAsset] = []
-    /// What the user had decided about the ones loading ahead, when the deck
-    /// also shows those already decided.
-    @State private var before: [String: Choice] = [:]
     @State private var card: CGSize = .zero
     /// How far the review was when the deck opened.
     @State private var start = (decided: 0, total: 0)
@@ -41,46 +49,47 @@ struct DeckView: View {
     /// Asking for a new album's name.
     @State private var naming = false
     @State private var albumName = ""
-    /// The albums' row or list is showing.
+    /// The albums' row is showing.
     @State private var showAlbums = true
+    /// The albums' sheet is open, and how much of the screen it covers.
+    @State private var sheet = false
+    @State private var sheetHeight: CGFloat = 0
+    @State private var bottomInset: CGFloat = 0
     @State private var settings = false
     @State private var confirmReset = false
 
     private enum Step {
-        /// Decided; what it was before, for undo.
-        case decided(Choice)
-        /// Put in this album, and kept.
-        case album(String, Choice)
-        /// Made a favorite, and kept.
-        case favorite(Choice)
+        /// Decided where it was; what it was before, for undo.
+        case decided(PHAsset, was: Choice, at: Int, also: Also)
         /// Put in this album, not kept: undo takes it out.
         case added(String, PHAsset)
-        /// Sent to the end of the deck.
-        case later(PHAsset)
-        /// Brought to the top from this place.
-        case moved(PHAsset, from: Int)
-        /// The rest of the deck shuffled: its order before.
-        case shuffled([PHAsset])
+        /// Sent to the end of the deck from here.
+        case later(PHAsset, at: Int)
+        /// The deck from here shuffled: its order before.
+        case shuffled([PHAsset], at: Int)
     }
 
-    /// The photo on top.
-    private var current: Int { choices.count }
-    private var markedHere: Int { choices.lazy.filter { $0 == .delete }.count }
+    /// What came with a decision, and goes with its undo.
+    private enum Also {
+        case nothing, album(String), favorite
+    }
+
+    private var markedHere: Int { decided.values.lazy.filter { $0 == .delete }.count }
     /// Dragged up more than sideways: for later, not a decision.
     private var rising: Bool { -drag.height > abs(drag.width) }
     /// Dragged far enough that letting go does it.
     private var past: Bool { rising ? -drag.height > Self.far : abs(drag.width) > Self.far }
     /// More than one photo left, so one can wait.
-    private var canWait: Bool { photos.count - current > 1 }
+    private var canWait: Bool { photos.count - index > 1 }
     private var showDecided: Bool { store.prefs.showDecided }
+    private var useSheet: Bool { store.prefs.albumSheet }
+    private var rowAlbums: Bool { showAlbums && !useSheet }
+    private var showStrip: Bool { !store.prefs.hideStrip }
 
     /// Decided here and not before.
     private var gained: Int {
-        steps.reduce(0) { n, step in
-            switch step {
-            case .decided(let was), .album(_, let was), .favorite(let was): n + (was == .undecided ? 1 : 0)
-            default: n
-            }
+        decided.reduce(0) { n, entry in
+            n + (entry.value != .undecided && (before[entry.key] ?? .undecided) == .undecided ? 1 : 0)
         }
     }
 
@@ -102,47 +111,60 @@ struct DeckView: View {
         }
     }
 
+    /// What the photo shows as decided: here, or before.
+    private func choice(_ asset: PHAsset) -> Choice {
+        decided[asset.localIdentifier] ?? before[asset.localIdentifier] ?? .undecided
+    }
+
     private func isFavorite(_ asset: PHAsset) -> Bool { favored[asset.localIdentifier] ?? asset.isFavorite }
 
     /// How far a photo has to be dragged, or thrown, to decide.
     private static let far: CGFloat = 100
     /// Photos loaded ahead of the one on top.
     private static let ahead = 6
-    /// The buttons: keep and mark, and undo and later.
-    private static let big: CGFloat = 60
-    private static let small: CGFloat = 44
+    /// A photo of the strip.
+    private static let thumb = CGSize(width: 36, height: 48)
 
     var body: some View {
         Group {
             if !opened {
                 ProgressView()
-            } else if current >= photos.count {
+            } else if index >= photos.count {
                 finished
             } else if vertical == .compact {
                 // Landscape: the buttons beside the photo, which needs all
                 // the height there is.
                 HStack(spacing: 16) {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         deck
-                        if rowAlbums { strip(margins: false) }
+                        if !sheet {
+                            if rowAlbums { strip(margins: false) }
+                            filmstrip
+                        }
                     }
-                    actions(column: true)
-                    buttons(column: true)
+                    if !sheet { controls(column: true) }
                 }
                 .listEdges()
             } else {
                 VStack(spacing: 12) {
                     deck.listEdges()
-                    if rowAlbums { strip(margins: true) }
-                    actions(column: false)
-                    buttons(column: false)
-                    filmstrip
+                    if !sheet {
+                        if rowAlbums { strip(margins: true) }
+                        controls(column: false).listEdges()
+                        filmstrip
+                    }
                 }
             }
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, sheet ? max(sheetHeight - bottomInset, 0) + 8 : 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background {
+            GeometryReader { g in
+                Color(uiColor: .systemGroupedBackground)
+                    .onAppear { bottomInset = g.safeAreaInsets.bottom }
+                    .onChange(of: g.safeAreaInsets.bottom) { _, new in bottomInset = new }
+            }
+        }
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
         // Ours, always: with the system's, swiping a photo right could also
@@ -155,20 +177,23 @@ struct DeckView: View {
                 }
             }
             ToolbarItem(placement: .principal) {
-                let top = current < photos.count
+                let top = index < photos.count
                 DeckTitle(
                     title: title,
                     part: part,
-                    date: top ? photos[current].creationDate : nil,
-                    position: top && vertical == .compact ? (current + 1, photos.count) : nil)
+                    date: top ? photos[index].creationDate : nil,
+                    position: top && vertical == .compact && !showStrip ? (index + 1, photos.count) : nil)
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Shuffle", systemImage: "shuffle") { shuffle() }
-                    .disabled(!canWait)
-                Menu {
-                    menu
-                } label: {
-                    Label("More", systemImage: "ellipsis")
+            // On the Duo, in the column.
+            if !nav.rail {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Shuffle", systemImage: "shuffle") { shuffle() }
+                        .disabled(!canWait)
+                    Menu {
+                        DeckMenu(resetTitle: resetTitle)
+                    } label: {
+                        Label("More", systemImage: "ellipsis")
+                    }
                 }
             }
         }
@@ -186,7 +211,11 @@ struct DeckView: View {
             Button("Create") { createAlbum(albumName) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(store.prefs.keepOnAlbum ? "The photo goes in it and is kept." : "The photo goes in it.")
+            if store.prefs.keepOnAlbum {
+                Text("The photo goes in it and is kept.")
+            } else {
+                Text("The photo goes in it.")
+            }
         }
         .confirmationDialog("Start the review again?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button(resetTitle, role: .destructive) {
@@ -203,12 +232,48 @@ struct DeckView: View {
                 .environment(store)
                 .tint(store.accent)
         }
-        .onChange(of: current) { _, _ in heat() }
+        .sheet(isPresented: $sheet) {
+            AlbumSheet(flashed: flashed, canUndo: !steps.isEmpty, add: add, create: createAlbum, undo: undo)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationContentInteraction(.scrolls)
+                .background {
+                    GeometryReader { g in
+                        Color.clear
+                            .onAppear { sheetHeight = g.size.height + g.safeAreaInsets.bottom }
+                            .onChange(of: g.size.height) { _, new in sheetHeight = new + g.safeAreaInsets.bottom }
+                    }
+                }
+                .environment(store)
+                .tint(store.accent)
+        }
+        .onChange(of: index) { _, new in
+            if centered != new { withAnimation(.snappy) { centered = new } }
+            heat()
+        }
+        .onChange(of: centered) { _, new in
+            // The strip moved by the thumb.
+            guard let new, new != index, new < photos.count else { return }
+            drag = .zero
+            index = new
+        }
         .onChange(of: card) { _, _ in
             // Loaded for another size (the phone turned or unfolded).
             store.images.stopCachingImagesForAllAssets()
             warm = []
             heat()
+        }
+        .onChange(of: store.prefs.showDecided) { _, _ in
+            Task { await reopen() }
+        }
+        .onChange(of: nav.deckCommand) { _, command in
+            guard let command else { return }
+            nav.deckCommand = nil
+            switch command {
+            case .shuffle: shuffle()
+            case .reset: confirmReset = true
+            case .settings: settings = true
+            }
         }
         .onDisappear {
             // Only its own: the next deck may be loading already.
@@ -224,12 +289,14 @@ struct DeckView: View {
         let list = await store.photos(of: source, all: showDecided)
         start = store.progress(of: source)
         if start.total == 0 { start = (0, list.count) }
+        before = showDecided ? store.choices(list) : [:]
         photos = list
-        choices = []
+        decided = [:]
         steps = []
         favored = [:]
-        before = [:]
         drag = .zero
+        index = 0
+        centered = 0
         opened = true
         heat()
     }
@@ -237,22 +304,6 @@ struct DeckView: View {
     private func reopen() async {
         opened = false
         await open()
-    }
-
-    @ViewBuilder
-    private var menu: some View {
-        Toggle(
-            "Hide decided photos",
-            systemImage: "eye.slash",
-            isOn: Binding(
-                get: { !showDecided },
-                set: { hide in
-                    store.setPrefs { $0.showDecided = !hide }
-                    Task { await reopen() }
-                }))
-        Button(resetTitle, systemImage: "arrow.counterclockwise", role: .destructive) { confirmReset = true }
-        Divider()
-        Button("More settings", systemImage: "gearshape") { settings = true }
     }
 
     // MARK: The deck
@@ -265,20 +316,21 @@ struct DeckView: View {
         var id: String { asset.localIdentifier }
     }
 
-    /// The last one decided, off the screen, so undoing brings it back from
-    /// where it went; the one on top; the next two.
+    /// The one before, off the screen, so going back brings it from where
+    /// it went; the one on top; the next two.
     private var visible: [Slot] {
-        (max(current - 1, 0)..<min(current + 3, max(photos.count, current))).map { Slot(index: $0, asset: photos[$0]) }
+        let low = max(index - 1, 0)
+        let high = min(index + 3, photos.count)
+        guard low < high else { return [] }
+        return (low..<high).map { Slot(index: $0, asset: photos[$0]) }
     }
-
-    private var rowAlbums: Bool { showAlbums && !store.prefs.sideAlbums }
 
     private var deck: some View {
         GeometryReader { g in
             ZStack {
                 ForEach(visible) { slot in
                     let i = slot.index
-                    let top = i == current
+                    let top = i == index
                     PhotoCard(
                         asset: slot.asset,
                         size: g.size,
@@ -286,10 +338,10 @@ struct DeckView: View {
                         rise: top && rising ? -drag.height / Self.far : 0,
                         top: top,
                         favorite: isFavorite(slot.asset),
-                        was: i >= current ? before[slot.id] ?? .undecided : .undecided)
-                        .scaleEffect(i > current + 1 ? 0.94 : i > current ? 0.97 : 1)
+                        was: choice(slot.asset))
+                        .scaleEffect(i > index + 1 ? 0.94 : i > index ? 0.97 : 1)
                         .rotationEffect(.degrees(top ? Double(drag.width / 24) : 0))
-                        .offset(offset(i, width: g.size.width))
+                        .offset(offset(slot, size: g.size))
                         .zIndex(Double(-i))
                         .allowsHitTesting(top)
                         .accessibilityHidden(!top)
@@ -299,22 +351,22 @@ struct DeckView: View {
             .contentShape(Rectangle())
             // Alongside a video's own controls.
             .simultaneousGesture(swipe)
-            .overlay(alignment: .trailing) {
-                if showAlbums && store.prefs.sideAlbums {
-                    AlbumSide(flashed: flashed, add: add, create: createAlbum)
-                        .frame(maxHeight: g.size.height)
-                }
-            }
             .onAppear { card = g.size }
             .onChange(of: g.size) { _, new in card = new }
         }
         .padding(.top, 8)
     }
 
-    private func offset(_ i: Int, width: CGFloat) -> CGSize {
-        if i == current { return drag }
-        if i < current { return CGSize(width: choices[i] == .delete ? -width * 1.6 : width * 1.6, height: 0) }
-        return .zero
+    /// The one on top follows the thumb; the one behind went where its
+    /// decision sent it, or up if it was passed by.
+    private func offset(_ slot: Slot, size: CGSize) -> CGSize {
+        if slot.index == index { return drag }
+        guard slot.index < index else { return .zero }
+        switch choice(slot.asset) {
+        case .delete: return CGSize(width: -size.width * 1.6, height: 0)
+        case .keep: return CGSize(width: size.width * 1.6, height: 0)
+        case .undecided: return CGSize(width: 0, height: -size.height * 1.4)
+        }
     }
 
     private var swipe: some Gesture {
@@ -338,113 +390,155 @@ struct DeckView: View {
             }
     }
 
-    /// Keep on the right and mark on the left, as the swipes; in landscape a
-    /// column, keep on top. Those two, done most, are bigger than undo and
-    /// later.
-    private func buttons(column: Bool) -> some View {
-        let layout = column ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 24))
-        return layout {
-            if column {
-                keepButton
-                laterButton
-                undoButton
-                markButton
-            } else {
-                markButton
+    /// Undo and later at the ends, favorite and albums between them; in
+    /// landscape a column. Keeping and marking are the swipes.
+    @ViewBuilder
+    private func controls(column: Bool) -> some View {
+        if column {
+            VStack(spacing: 16) {
+                favoriteAction(named: false)
+                albumsAction(named: false)
                 undoButton
                 laterButton
-                keepButton
+            }
+        } else {
+            HStack(spacing: 0) {
+                undoButton
+                Spacer(minLength: 12)
+                HStack(spacing: 32) {
+                    favoriteAction(named: true)
+                    albumsAction(named: true)
+                }
+                Spacer(minLength: 12)
+                laterButton
             }
         }
     }
 
-    private var markButton: some View {
-        RoundButton(systemImage: "trash", label: "Mark to delete", tint: .red, size: Self.big) { decide(.delete) }
-    }
-
-    private var keepButton: some View {
-        RoundButton(systemImage: "checkmark", label: "Keep", tint: .green, size: Self.big) { decide(.keep) }
-    }
-
     private var undoButton: some View {
-        RoundButton(systemImage: "arrow.uturn.backward", label: "Undo", size: Self.small) { undo() }
+        RoundButton(systemImage: "arrow.uturn.backward", label: "Undo") { undo() }
             .disabled(steps.isEmpty)
             .opacity(steps.isEmpty ? 0.35 : 1)
     }
 
+    /// Held, it says what it does.
     private var laterButton: some View {
-        RoundButton(systemImage: "clock", label: "Later", size: Self.small) { later() }
+        RoundButton(systemImage: "clock", label: "Later") { later() }
             .disabled(!canWait)
             .opacity(canWait ? 1 : 0.35)
-    }
-
-    /// Favorite, albums and share: with their names in a row, only icons in
-    /// a column.
-    private func actions(column: Bool) -> some View {
-        let layout = column ? AnyLayout(VStackLayout(spacing: 18)) : AnyLayout(HStackLayout(spacing: 32))
-        let asset = current < photos.count ? photos[current] : nil
-        let favorite = asset.map(isFavorite) ?? false
-        return layout {
-            DeckAction(title: "Favorite", systemImage: favorite ? "heart.fill" : "heart", named: !column) { toggleFavorite() }
-            DeckAction(
-                title: "Albums",
-                systemImage: showAlbums ? "rectangle.stack.fill.badge.plus" : "rectangle.stack.badge.plus",
-                named: !column
-            ) {
-                withAnimation(.snappy) { showAlbums.toggle() }
-            }
-            DeckAction(title: "Share", systemImage: "square.and.arrow.up", named: !column) {
-                if let asset { store.share(asset) }
-            }
-        }
-    }
-
-    /// The next photos, small: a tap brings one to the top. Under them,
-    /// where the deck is.
-    private var filmstrip: some View {
-        VStack(spacing: 4) {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 4) {
-                    ForEach(upcoming) { slot in
-                        let top = slot.index == current
-                        Button {
-                            bringForward(slot.index)
-                        } label: {
-                            PhotoImage(asset: slot.asset, size: CGSize(width: 34, height: 44))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay {
-                                    if top { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary, lineWidth: 2) }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(top)
-                        .accessibilityHint(Text("Review this one now"))
-                    }
+            .contentShape(.contextMenuPreview, Circle())
+            .contextMenu {
+                Section("Sends the photo to the end of the deck, without deciding it. Swiping it up does the same.") {
+                    Button("Later", systemImage: "clock") { later() }
+                        .disabled(!canWait)
                 }
             }
-            .scrollIndicators(.hidden)
-            .contentMargins(.leading, nav.railOnLeft ? 0 : 20, for: .scrollContent)
-            .contentMargins(.trailing, nav.rail && !nav.railOnLeft ? 0 : 20, for: .scrollContent)
-            .frame(height: 44)
-            Text("\(current + 1) of \(photos.count)")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+    }
+
+    private func favoriteAction(named: Bool) -> some View {
+        let on = index < photos.count && isFavorite(photos[index])
+        return DeckAction(title: "Favorite", systemImage: on ? "heart.fill" : "heart", named: named) { toggleFavorite() }
+    }
+
+    private func albumsAction(named: Bool) -> some View {
+        let on = useSheet ? sheet : showAlbums
+        return DeckAction(
+            title: "Albums",
+            systemImage: on ? "rectangle.stack.fill.badge.plus" : "rectangle.stack.badge.plus",
+            named: named
+        ) {
+            if useSheet {
+                sheet.toggle()
+            } else {
+                withAnimation(.snappy) { showAlbums.toggle() }
+            }
         }
     }
 
-    private var upcoming: [Slot] {
-        (current..<min(current + 30, photos.count)).map { Slot(index: $0, asset: photos[$0]) }
+    /// The whole deck, small: moving it, or a tap, brings that photo to the
+    /// top; nothing changes place. It can be hidden, for a bigger photo.
+    private var filmstrip: some View {
+        VStack(spacing: 2) {
+            if showStrip {
+                GeometryReader { g in
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 4) {
+                            ForEach(photos.indices, id: \.self) { i in
+                                thumbnail(i)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: $centered, anchor: .center)
+                    .contentMargins(.horizontal, max((g.size.width - Self.thumb.width) / 2, 0), for: .scrollContent)
+                }
+                .frame(height: Self.thumb.height)
+                .transition(.opacity)
+            }
+            HStack(spacing: 4) {
+                Text("\(index + 1) of \(photos.count)")
+                    .monospacedDigit()
+                Button {
+                    withAnimation(.snappy) { store.setPrefs { $0.hideStrip.toggle() } }
+                } label: {
+                    Image(systemName: showStrip ? "chevron.down" : "chevron.up")
+                        .frame(width: 32, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(showStrip ? Text("Hide the photos") : Text("Show the photos"))
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
     }
 
-    private func decide(_ choice: Choice, step: ((Choice) -> Step)? = nil) {
-        guard current < photos.count else { return }
-        let asset = photos[current]
-        let was = before[asset.localIdentifier] ?? .undecided
+    private func thumbnail(_ i: Int) -> some View {
+        let asset = photos[i]
+        let mark = choice(asset)
+        return Button {
+            withAnimation(.snappy) { centered = i }
+        } label: {
+            PhotoImage(asset: asset, size: Self.thumb)
+                .id(asset.localIdentifier)
+                .frame(width: Self.thumb.width, height: Self.thumb.height)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    if i == index { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary, lineWidth: 2) }
+                }
+                .overlay(alignment: .bottom) {
+                    if mark != .undecided {
+                        Circle()
+                            .fill(mark == .keep ? Color.green : Color.red)
+                            .frame(width: 8, height: 8)
+                            .padding(3)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("\(i + 1) of \(photos.count)"))
+    }
+
+    // MARK: Doing
+
+    /// The first photo from `from` not decided here, else from the top;
+    /// past the end when all are.
+    private func firstOpen(from: Int) -> Int {
+        let isOpen = { (j: Int) in (decided[photos[j].localIdentifier] ?? .undecided) == .undecided }
+        let start = min(max(from, 0), photos.count)
+        return (start..<photos.count).first(where: isOpen) ?? (0..<start).first(where: isOpen) ?? photos.count
+    }
+
+    private func decide(_ choice: Choice, also: Also = .nothing) {
+        guard index < photos.count else { return }
+        let asset = photos[index]
+        let was = self.choice(asset)
         store.decide(asset, choice)
-        steps.append(step?(was) ?? .decided(was))
+        steps.append(.decided(asset, was: was, at: index, also: also))
         withAnimation(.snappy(duration: 0.3)) {
-            choices.append(choice)
+            decided[asset.localIdentifier] = choice
+            index = firstOpen(from: index + 1)
             drag = .zero
         }
     }
@@ -453,18 +547,20 @@ struct DeckView: View {
     /// flies up, and the next one comes forward.
     private func later() {
         guard canWait else { return }
-        let asset = photos[current]
+        let asset = photos[index]
         withAnimation(.snappy(duration: 0.2)) {
             drag = CGSize(width: drag.width, height: -card.height * 1.4)
         } completion: {
-            // Unless a button decided it meanwhile.
-            guard current < photos.count, photos[current] == asset else {
+            // Unless something else moved the deck meanwhile.
+            guard index < photos.count, photos[index] == asset else {
                 drag = .zero
                 return
             }
+            let at = index
             withAnimation(.snappy(duration: 0.3)) {
-                photos.append(photos.remove(at: current))
-                steps.append(.later(asset))
+                photos.append(photos.remove(at: at))
+                steps.append(.later(asset, at: at))
+                index = firstOpen(from: at)
                 drag = .zero
             }
             heat()
@@ -473,20 +569,12 @@ struct DeckView: View {
 
     private func shuffle() {
         guard canWait else { return }
-        let order = Array(photos[current...])
+        let at = index
+        let order = Array(photos[at...])
         withAnimation(.snappy(duration: 0.3)) {
-            photos.replaceSubrange(current..., with: order.shuffled())
-            steps.append(.shuffled(order))
-        }
-        heat()
-    }
-
-    private func bringForward(_ index: Int) {
-        guard index > current, index < photos.count else { return }
-        withAnimation(.snappy(duration: 0.3)) {
-            let asset = photos.remove(at: index)
-            photos.insert(asset, at: current)
-            steps.append(.moved(asset, from: index))
+            photos.replaceSubrange(at..., with: order.shuffled())
+            steps.append(.shuffled(order, at: at))
+            index = firstOpen(from: at)
         }
         heat()
     }
@@ -494,30 +582,35 @@ struct DeckView: View {
     private func undo() {
         guard let last = steps.popLast() else { return }
         switch last {
-        case .decided(let was), .album(_, let was), .favorite(let was):
-            let asset = photos[current - 1]
-            if case .album(let id, _) = last { store.remove(asset, fromAlbum: id) }
-            if case .favorite = last {
-                favored[asset.localIdentifier] = false
+        case .decided(let asset, let was, let at, let also):
+            let id = asset.localIdentifier
+            switch also {
+            case .album(let album): store.remove(asset, fromAlbum: album)
+            case .favorite:
+                favored[id] = false
                 store.setFavorite(asset, false)
+            case .nothing: break
             }
             store.decide(asset, was)
-            withAnimation(.snappy(duration: 0.3)) { _ = choices.removeLast() }
+            withAnimation(.snappy(duration: 0.3)) {
+                decided[id] = was == (before[id] ?? .undecided) ? nil : was
+                index = photos.firstIndex(of: asset) ?? at
+            }
         case .added(let id, let asset):
             store.remove(asset, fromAlbum: id)
-        case .later(let asset):
+        case .later(let asset, let at):
             guard let i = photos.lastIndex(of: asset) else { return }
-            withAnimation(.snappy(duration: 0.3)) { photos.insert(photos.remove(at: i), at: current) }
-            heat()
-        case .moved(let asset, let from):
-            guard let i = photos.firstIndex(of: asset) else { return }
             withAnimation(.snappy(duration: 0.3)) {
-                photos.remove(at: i)
-                photos.insert(asset, at: min(from, photos.count))
+                photos.insert(photos.remove(at: i), at: min(at, photos.count))
+                index = min(at, photos.count - 1)
             }
             heat()
-        case .shuffled(let order):
-            withAnimation(.snappy(duration: 0.3)) { photos.replaceSubrange(current..., with: order) }
+        case .shuffled(let order, let at):
+            guard at + order.count == photos.count else { return }
+            withAnimation(.snappy(duration: 0.3)) {
+                photos.replaceSubrange(at..., with: order)
+                index = at
+            }
             heat()
         }
     }
@@ -525,12 +618,12 @@ struct DeckView: View {
     /// Makes the photo on top a favorite, or not; a new favorite is kept if
     /// so chosen.
     private func toggleFavorite() {
-        guard current < photos.count else { return }
-        let asset = photos[current]
+        guard index < photos.count else { return }
+        let asset = photos[index]
         let on = !isFavorite(asset)
         favored[asset.localIdentifier] = on
         store.setFavorite(asset, on)
-        if on && store.prefs.keepOnFavorite { decide(.keep) { .favorite($0) } }
+        if on && store.prefs.keepOnFavorite { decide(.keep, also: .favorite) }
     }
 
     // MARK: Albums
@@ -540,22 +633,21 @@ struct DeckView: View {
             albumName = ""
             naming = true
         }
-        .disabled(current >= photos.count)
+        .disabled(index >= photos.count)
     }
 
     /// One tap: the photo goes in the album, and, if so chosen, is kept and
     /// the next one comes.
     private func add(_ album: PHAssetCollection) {
-        guard current < photos.count else { return }
-        let asset = photos[current]
-        let id = album.localIdentifier
+        guard index < photos.count else { return }
+        let asset = photos[index]
         store.add(asset, to: album)
-        added(asset, to: id)
+        added(asset, to: album.localIdentifier)
     }
 
     private func added(_ asset: PHAsset, to id: String) {
         if store.prefs.keepOnAlbum {
-            decide(.keep) { .album(id, $0) }
+            decide(.keep, also: .album(id))
         } else {
             steps.append(.added(id, asset))
         }
@@ -564,12 +656,12 @@ struct DeckView: View {
 
     private func createAlbum(_ raw: String) {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, current < photos.count else { return }
-        let asset = photos[current]
+        guard !name.isEmpty, index < photos.count else { return }
+        let asset = photos[index]
         store.createAlbum(name, with: asset) { id in
             // The new album goes first, where the thumb just was.
             store.readAlbums()
-            if current < photos.count && photos[current] == asset { added(asset, to: id) }
+            if index < photos.count && photos[index] == asset { added(asset, to: id) }
         }
     }
 
@@ -584,7 +676,7 @@ struct DeckView: View {
     /// Loads the next photos, and lets go of the ones left behind.
     private func heat() {
         guard card.width > 0 else { return }
-        let start = min(current, photos.count)
+        let start = min(index, photos.count)
         let new = Array(photos[start..<min(start + Self.ahead, photos.count)])
         let size = PhotoImage.pixels(card, scale: scale)
         let gone = warm.filter { !new.contains($0) }
@@ -592,28 +684,35 @@ struct DeckView: View {
         store.images.stopCachingImages(for: gone, targetSize: size, contentMode: .aspectFit, options: PhotoImage.options())
         store.images.startCachingImages(for: next, targetSize: size, contentMode: .aspectFit, options: PhotoImage.options())
         warm = new
-        if showDecided {
-            for asset in next where before[asset.localIdentifier] == nil {
-                before[asset.localIdentifier] = store.choice(asset)
-            }
-        }
     }
 
     // MARK: The end
 
     private var finished: some View {
         let next = nextMonth
+        let compact = vertical == .compact
         // In a row where the screen is short (landscape), so they fit.
-        let layout = vertical == .compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
-        return ContentUnavailableView {
-            if case .month = source {
-                Label("Month reviewed", systemImage: "checkmark.circle")
-            } else {
-                Label("All reviewed", systemImage: "checkmark.circle")
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 14))
+        return VStack(spacing: compact ? 12 : 20) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: compact ? 48 : 76))
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
+            Group {
+                if case .month = source {
+                    Text("Month reviewed")
+                } else {
+                    Text("All reviewed")
+                }
             }
-        } description: {
-            if markedHere > 0 { Text("Marked to delete: \(markedHere)") }
-        } actions: {
+            .font(.largeTitle.bold())
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+            if markedHere > 0 {
+                Text("Marked to delete: \(markedHere)")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
             layout {
                 if let next {
                     Button("Next month") { nav.photosPath = [next] }
@@ -629,9 +728,16 @@ struct DeckView: View {
                 }
                 if !steps.isEmpty {
                     Button("Undo", systemImage: "arrow.uturn.backward") { undo() }
+                        .buttonStyle(.bordered)
                 }
             }
+            .font(.title3.weight(.semibold))
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
+            .padding(.top, compact ? 0 : 8)
         }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The next month of the list with photos left to review: after this
@@ -642,6 +748,24 @@ struct DeckView: View {
         let here = months.firstIndex { $0.id == month.id } ?? -1
         let order = months[(here + 1)...] + months[..<max(here, 0)]
         return order.first { $0.id != month.id && $0.decided < $0.total }
+    }
+}
+
+/// The deck's menu, in the bar or in the Duo's column: show the photos
+/// already decided, start again, and more settings.
+struct DeckMenu: View {
+    @Environment(Store.self) private var store
+    @Environment(Nav.self) private var nav
+    let resetTitle: LocalizedStringKey
+
+    var body: some View {
+        Toggle(
+            "Hide decided photos",
+            systemImage: "eye.slash",
+            isOn: Binding(get: { !store.prefs.showDecided }, set: { hide in store.setPrefs { $0.showDecided = !hide } }))
+        Button(resetTitle, systemImage: "arrow.counterclockwise", role: .destructive) { nav.deckCommand = .reset }
+        Divider()
+        Button("More settings", systemImage: "gearshape") { nav.deckCommand = .settings }
     }
 }
 
@@ -696,7 +820,7 @@ private struct DeckTitle: View {
     }
 }
 
-/// One of favorite, albums and share: an icon, with its name under it.
+/// Favorite or albums: an icon, with its name under it.
 private struct DeckAction: View {
     let title: LocalizedStringKey
     let systemImage: String
@@ -733,7 +857,7 @@ private struct PhotoCard: View {
     var rise: CGFloat = 0
     var top = false
     var favorite = false
-    /// What the user had decided about it, when the deck shows those too.
+    /// What was decided about it, here or before.
     var was: Choice = .undecided
 
     /// Red marks, green keeps; waiting decides nothing, so gray.
@@ -775,13 +899,19 @@ private struct DecidedTag: View {
     let kept: Bool
 
     var body: some View {
-        Label(kept ? "Kept" : "Marked", systemImage: kept ? "checkmark" : "trash")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(kept ? Color.green : Color.red, in: Capsule())
-            .padding(10)
+        Group {
+            if kept {
+                Label("Kept", systemImage: "checkmark")
+            } else {
+                Label("Marked", systemImage: "trash")
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(kept ? Color.green : Color.red, in: Capsule())
+        .padding(10)
     }
 }
 
@@ -827,15 +957,21 @@ private struct VideoCard: View {
     }
 }
 
-/// The albums at the side of the photo, always there while sorting: search
-/// one, or make it with the name typed.
-private struct AlbumSide: View {
+/// The albums in a sheet over the lower half, as Photos' "Add to Album":
+/// search one, or make it with the name typed. The photo stays above it,
+/// and can still be swiped.
+private struct AlbumSheet: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
     /// The album a photo just went into.
     let flashed: String?
+    let canUndo: Bool
     let add: (PHAssetCollection) -> Void
     let create: (String) -> Void
+    let undo: () -> Void
     @State private var search = ""
+    @State private var naming = false
+    @State private var name = ""
 
     private var typed: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -849,63 +985,86 @@ private struct AlbumSide: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            TextField("Search or create", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .submitLabel(.done)
-                .onSubmit {
-                    if isNew {
+        NavigationStack {
+            List {
+                if isNew {
+                    Button {
                         create(typed)
                         search = ""
+                    } label: {
+                        Label("Create “\(typed)”", systemImage: "plus")
+                    }
+                } else if typed.isEmpty {
+                    Button {
+                        name = ""
+                        naming = true
+                    } label: {
+                        Label("New album", systemImage: "plus")
                     }
                 }
-            ScrollView {
-                VStack(alignment: .trailing, spacing: 6) {
-                    if isNew {
-                        Button {
-                            create(typed)
-                            search = ""
-                        } label: {
-                            Label("Create “\(typed)”", systemImage: "plus")
-                                .font(.subheadline.weight(.medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                    }
-                    ForEach(matches, id: \.localIdentifier) { album in
-                        Button {
-                            add(album)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(album.localizedTitle ?? "")
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                ZStack {
-                                    if album.localIdentifier == flashed {
-                                        Color.green
-                                        Image(systemName: "checkmark").foregroundStyle(.white)
-                                    } else if let cover = store.cover(of: album) {
-                                        PhotoImage(asset: cover, size: CGSize(width: 34, height: 34))
-                                    } else {
-                                        Color(uiColor: .secondarySystemFill)
-                                    }
+                ForEach(matches, id: \.localIdentifier) { album in
+                    Button {
+                        add(album)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Group {
+                                if let cover = store.cover(of: album) {
+                                    PhotoImage(asset: cover, size: CGSize(width: 44, height: 44))
+                                } else {
+                                    Color(uiColor: .secondarySystemFill)
                                 }
-                                .frame(width: 34, height: 34)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
-                            .contentShape(Rectangle())
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            Text(album.localizedTitle ?? "")
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            if album.localIdentifier == flashed {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                    .transition(.scale)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(Text("Adds the photo to this album."))
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(
+                        store.prefs.keepOnAlbum
+                            ? Text("Adds the photo to this album and keeps it.") : Text("Adds the photo to this album."))
                 }
             }
-            .scrollIndicators(.hidden)
+            .listStyle(.plain)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search or create"))
+            .onSubmit(of: .search) {
+                if isNew {
+                    create(typed)
+                    search = ""
+                }
+            }
+            .navigationTitle("Albums")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Undo", systemImage: "arrow.uturn.backward", action: undo)
+                        .disabled(!canUndo)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .alert("New album", isPresented: $naming) {
+                TextField("Name", text: $name)
+                Button("Create") { create(name) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if store.prefs.keepOnAlbum {
+                    Text("The photo goes in it and is kept.")
+                } else {
+                    Text("The photo goes in it.")
+                }
+            }
         }
-        .padding(10)
-        .frame(width: 190)
-        .glass(RoundedRectangle(cornerRadius: 20))
-        .padding(8)
     }
 }
 
@@ -930,9 +1089,10 @@ struct DeckSettings: View {
                 Text("The photo is kept and the next one comes.")
             }
             Section("Choosing an album") {
-                Picker("Choosing an album", selection: bind(\.sideAlbums)) {
+                Picker("Choosing an album", selection: bind(\.albumSheet)) {
                     choice("Row", detail: "Under the photo", symbol: "rectangle.bottomhalf.inset.filled").tag(false)
-                    choice("List", detail: "Beside the photo, with search", symbol: "rectangle.righthalf.inset.filled").tag(true)
+                    choice("Sheet", detail: "Over the lower half, with search", symbol: "rectangle.portrait.bottomhalf.inset.filled")
+                        .tag(true)
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()

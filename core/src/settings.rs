@@ -11,7 +11,8 @@
 //! | 9..16 | flags      | u8 each, 1 on: see [`Flag`]                       |
 //! | 16..20| last year  | i32, of the month reviewed last (0 none)          |
 //! | 20    | last month | u8, 1 to 12 (0 the photos without a date)         |
-//! | 21..32| reserved   | zero                                              |
+//! | 21    | flag       | u8, 1 on: [`Flag::HideStrip`]                     |
+//! | 22..32| reserved   | zero                                              |
 //!
 //! New fields go in reserved bytes, with 0 as their default.
 
@@ -45,8 +46,10 @@ pub enum Flag {
     NoKeepOnFavorite = 13,
     /// Adding a photo to an album does not keep it.
     NoKeepOnAlbum = 14,
-    /// The albums go in a list at the side of the photo, not in a row under it.
-    SideAlbums = 15,
+    /// The albums open in a sheet, not in a row under the photo.
+    AlbumSheet = 15,
+    /// The deck's strip of photos is hidden.
+    HideStrip = 21,
 }
 
 /// `accent` for the user's own color.
@@ -194,11 +197,15 @@ mod tests {
         assert!(!s.flag(Flag::OldestFirst));
         assert_eq!(s.last_month(), (0, 0));
         let mut s = s;
-        s.set_flags(&[(Flag::OldestFirst, true), (Flag::SideAlbums, true)])
-            .unwrap();
+        s.set_flags(&[
+            (Flag::OldestFirst, true),
+            (Flag::AlbumSheet, true),
+            (Flag::HideStrip, true),
+        ])
+        .unwrap();
         s.set_last_month(2026, 12).unwrap();
         let s = Settings::open(&path).unwrap();
-        assert!(s.flag(Flag::OldestFirst) && s.flag(Flag::SideAlbums));
+        assert!(s.flag(Flag::OldestFirst) && s.flag(Flag::AlbumSheet) && s.flag(Flag::HideStrip));
         assert!(!s.flag(Flag::HideDone));
         assert_eq!(
             (s.last_month(), s.deleted(), s.locked()),

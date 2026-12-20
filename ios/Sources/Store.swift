@@ -1,4 +1,3 @@
-import AVFoundation
 import Observation
 import Photos
 import SwiftUI
@@ -199,10 +198,11 @@ final class Store {
         }
     }
 
-    /// What the user decided about a photo, after what is being saved.
-    func choice(_ asset: PHAsset) -> Choice {
-        let id = asset.localIdentifier
-        return saving.sync { library.choice(id: id) }
+    /// What the user decided about each photo, after what is being saved.
+    func choices(_ assets: [PHAsset]) -> [String: Choice] {
+        let ids = assets.map(\.localIdentifier)
+        let found = saving.sync { library.choices(ids: ids) }
+        return Dictionary(zip(ids, found), uniquingKeysWith: { a, _ in a })
     }
 
     /// Remembers the month as the one to continue.
@@ -428,33 +428,6 @@ final class Store {
     func setFavorite(_ asset: PHAsset, _ on: Bool) {
         change {
             PHAssetChangeRequest(for: asset).isFavorite = on
-        }
-    }
-
-    /// Shares a photo or video with the system's sheet, once it is loaded
-    /// whole (from iCloud if needed).
-    func share(_ asset: PHAsset) {
-        func present(_ items: [Any]) {
-            DispatchQueue.main.async {
-                let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
-                var top = scene?.windows.first { $0.isKeyWindow }?.rootViewController
-                while let next = top?.presentedViewController { top = next }
-                top?.present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
-            }
-        }
-        if asset.mediaType == .video {
-            let options = PHVideoRequestOptions()
-            options.isNetworkAccessAllowed = true
-            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { video, _, _ in
-                if let url = (video as? AVURLAsset)?.url { present([url]) }
-            }
-        } else {
-            let options = PHImageRequestOptions()
-            options.isNetworkAccessAllowed = true
-            options.deliveryMode = .highQualityFormat
-            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
-                if let data, let image = UIImage(data: data) { present([image]) }
-            }
         }
     }
 

@@ -15,13 +15,13 @@ struct PhotoImage: View {
     var fill = true
     /// The size to ask for when it is not `size`: the one loaded ahead.
     var target: CGSize?
+    /// Says when it comes from iCloud (big ones): not under a video that
+    /// says it for itself.
+    var cloud = true
     @State private var image: UIImage?
     @State private var request: PHImageRequestID?
-    /// Only the blurred one so far: the good one is still coming, maybe
-    /// from iCloud.
-    @State private var blurred = false
-    /// Still blurred after a moment: worth saying it is on its way.
-    @State private var slow = false
+    /// Coming from iCloud: how much has arrived, 0 to 1.
+    @State private var download: Double?
     /// iCloud could not send it.
     @State private var failed = false
 
@@ -37,28 +37,9 @@ struct PhotoImage: View {
         }
         .frame(width: size.width, height: size.height)
         .clipped()
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: .bottom) {
             // Only on big ones: decide on the photo, not on its blur.
-            if !fill && (slow || failed) {
-                Group {
-                    if failed {
-                        Image(systemName: "exclamationmark.icloud")
-                            .foregroundStyle(.white)
-                    } else {
-                        ProgressView().tint(.white)
-                    }
-                }
-                .frame(width: 32, height: 32)
-                .background(.black.opacity(0.55), in: Circle())
-                .padding(8)
-                .accessibilityHidden(true)
-            }
-        }
-        .task(id: blurred) {
-            slow = false
-            guard blurred else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { slow = blurred }
+            if !fill && cloud { CloudStatus(download: download, failed: failed) }
         }
         .accessibilityElement()
         .accessibilityLabel(Text(label))
@@ -68,7 +49,7 @@ struct PhotoImage: View {
         .onDisappear {
             cancel()
             image = nil
-            blurred = false
+            download = nil
         }
     }
 
@@ -89,20 +70,31 @@ struct PhotoImage: View {
     private func load() {
         cancel()
         failed = false
+        download = nil
         let wanted = target ?? size
         guard wanted.width > 0, wanted.height > 0 else { return }
+        let options = Self.options()
+        if !fill {
+            // Only while it comes from iCloud; off the main thread.
+            options.progressHandler = { part, _, _, _ in
+                // The last one may come after the photo: not shown.
+                guard part < 1 else { return }
+                DispatchQueue.main.async { if !failed { download = part } }
+            }
+        }
         request = store.images.requestImage(
             for: asset,
             targetSize: Self.pixels(wanted, scale: scale),
             contentMode: fill ? .aspectFill : .aspectFit,
-            options: Self.options()
+            options: options
         ) { loaded, info in
             // On the main thread: the request is not synchronous.
             if let loaded { image = loaded }
             let cancelled = info?[PHImageCancelledKey] as? Bool ?? false
             guard !cancelled else { return }
-            blurred = loaded != nil && (info?[PHImageResultIsDegradedKey] as? Bool ?? false)
             failed = info?[PHImageErrorKey] != nil
+            let degraded = info?[PHImageResultIsDegradedKey] as? Bool ?? false
+            if failed || (loaded != nil && !degraded) { download = nil }
         }
     }
 
@@ -113,6 +105,38 @@ struct PhotoImage: View {
 
     private var label: String {
         asset.creationDate?.formatted(date: .long, time: .shortened) ?? String(localized: "No date")
+    }
+}
+
+/// A big photo or video on its way from iCloud, and how much has arrived;
+/// or that it could not come.
+struct CloudStatus: View {
+    let download: Double?
+    let failed: Bool
+
+    var body: some View {
+        if failed || download != nil {
+            HStack(spacing: 6) {
+                if failed {
+                    Image(systemName: "exclamationmark.icloud")
+                    Text("Couldn't download from iCloud")
+                } else {
+                    Image(systemName: "icloud.and.arrow.down")
+                    Text("Downloading from iCloud")
+                    Text(download ?? 0, format: .percent.precision(.fractionLength(0)))
+                        .monospacedDigit()
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.6), in: Capsule())
+            .padding(10)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
     }
 }
 

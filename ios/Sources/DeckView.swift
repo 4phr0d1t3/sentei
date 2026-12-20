@@ -1271,27 +1271,43 @@ private struct VideoCard: View {
     @Environment(\.tabShown) private var tabShown
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
+    /// Coming from iCloud: how much has arrived, 0 to 1.
+    @State private var download: Double?
+    @State private var failed = false
     /// Silenced with the player's button: the next videos start silent too,
     /// while the app runs.
     private static var muted = false
 
     var body: some View {
         ZStack {
-            PhotoImage(asset: asset, size: size, fill: false, target: target)
+            PhotoImage(asset: asset, size: size, fill: false, target: target, cloud: false)
             if let player {
                 VideoPlayer(player: player)
                     .frame(width: size.width, height: size.height)
             }
         }
+        .overlay(alignment: .bottom) {
+            if player == nil { CloudStatus(download: download, failed: failed) }
+        }
         .task(id: asset.localIdentifier) {
+            download = nil
+            failed = false
             let options = PHVideoRequestOptions()
             options.isNetworkAccessAllowed = true
             options.deliveryMode = .automatic
+            // Only while it comes from iCloud; off the main thread.
+            options.progressHandler = { part, _, _, _ in
+                guard part < 1 else { return }
+                DispatchQueue.main.async { download = part }
+            }
             let item: AVPlayerItem? = await withCheckedContinuation { done in
-                PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
+                PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, info in
+                    let error = info?[PHImageErrorKey] != nil
+                    DispatchQueue.main.async { if error { failed = true } }
                     done.resume(returning: item)
                 }
             }
+            download = nil
             guard let item, !Task.isCancelled else { return }
             let player = AVQueuePlayer()
             player.isMuted = Self.muted

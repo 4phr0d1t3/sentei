@@ -21,6 +21,9 @@ final class Store {
     private(set) var months: [Month] = []
     /// The photos waiting to be deleted, newest first.
     private(set) var marked: [PHAsset] = []
+    /// How many: for the tab, up to date after each decision (the list is
+    /// read only when a tab opens).
+    private(set) var markedCount = 0
     private(set) var review: Review
     /// The user's own albums that take photos: the last used here first,
     /// then the most used, then the rest as Photos orders them.
@@ -66,6 +69,7 @@ final class Store {
     init() throws {
         let dir = URL.applicationSupportDirectory.appending(path: "Sentei", directoryHint: .isDirectory)
         library = try Library.open(dir: dir.path(percentEncoded: false))
+        Similar.shared.library = library
         access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         review = library.review()
         prefs = library.prefs()
@@ -143,24 +147,39 @@ final class Store {
         }
     }
 
-    /// Shows the decisions saved so far, once they all are.
-    func refresh() {
-        saving.async {
-            DispatchQueue.main.async { self.show() }
+    /// Shows the decisions saved so far, once they all are. Not animated,
+    /// right away: for a tab about to show, so it does not move as it opens.
+    func refresh(animated: Bool = true) {
+        if animated {
+            saving.async {
+                DispatchQueue.main.async { self.show() }
+            }
+        } else {
+            saving.sync {}
+            show(animated: false)
         }
         readCollections()
     }
 
     /// Smoothly: cards and counts change in place, and marked photos kept
     /// leave their place.
-    private func show() {
+    private func show(animated: Bool = true) {
         let months = library.months()
         let marked = assets(library.marked())
         let review = library.review()
-        withAnimation(.snappy) {
-            self.months = months
-            self.marked = marked
-            self.review = review
+        // Only what changed: a new list of the same photos would still
+        // draw them again.
+        let same = marked.map(\.localIdentifier) == self.marked.map(\.localIdentifier)
+        let update = {
+            if months != self.months { self.months = months }
+            if !same { self.marked = marked }
+            if marked.count != self.markedCount { self.markedCount = marked.count }
+            if review != self.review { self.review = review }
+        }
+        if animated {
+            withAnimation(.snappy, update)
+        } else {
+            update()
         }
     }
 
@@ -401,6 +420,10 @@ final class Store {
         saving.async {
             do {
                 try self.library.decide(id: id, choice: choice)
+                let count = Int(self.library.markedCount())
+                DispatchQueue.main.async {
+                    if count != self.markedCount { self.markedCount = count }
+                }
             } catch {
                 let text = error.localizedDescription
                 DispatchQueue.main.async { self.error = text }

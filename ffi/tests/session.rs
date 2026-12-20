@@ -61,6 +61,7 @@ fn review_undo_delete_and_reopen() {
     assert!(lib.pending(2026, 12).is_empty());
     assert_eq!(lib.months()[0].decided, 2);
     assert_eq!(lib.marked(), [0, 2]);
+    assert_eq!(lib.marked_count(), 2);
 
     // Undo.
     lib.decide("nov".to_owned(), Choice::Undecided).unwrap();
@@ -149,6 +150,13 @@ fn collections_resets_and_prefs() {
     lib.album_used("y".to_owned()).unwrap();
     lib.album_used("z".to_owned()).unwrap();
     assert_eq!(lib.album_order(albums()), [2, 1, 0]);
+
+    // Pairs compared for similar photos.
+    let pairs = || vec!["a\nb".to_owned(), "b\nc".to_owned(), "c\nd".to_owned()];
+    assert_eq!(lib.pairs(pairs()), [0, 0, 0]);
+    lib.set_pairs(pairs()[..2].to_vec(), vec![true, false])
+        .unwrap();
+    assert_eq!(lib.pairs(pairs()), [1, 2, 0]);
 
     // Preferences: the defaults, then saved.
     let mut prefs = lib.prefs();

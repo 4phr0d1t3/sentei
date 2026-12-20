@@ -24,6 +24,7 @@ struct DeckView: View {
     @Environment(Nav.self) private var nav
     @Environment(\.displayScale) private var scale
     @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.tabShown) private var tabShown
     let source: DeckSource
 
     @State private var photos: [PHAsset] = []
@@ -133,9 +134,9 @@ struct DeckView: View {
     }
 
     /// What the photo shows as decided: here, or before.
-    private func choice(_ asset: PHAsset) -> Choice {
-        decided[asset.localIdentifier] ?? before[asset.localIdentifier] ?? .undecided
-    }
+    private func choice(_ asset: PHAsset) -> Choice { choice(of: asset.localIdentifier) }
+
+    private func choice(of id: String) -> Choice { decided[id] ?? before[id] ?? .undecided }
 
     private func isFavorite(_ asset: PHAsset) -> Bool { favored[asset.localIdentifier] ?? asset.isFavorite }
 
@@ -317,6 +318,13 @@ struct DeckView: View {
         .onChange(of: vertical) { _, now in
             if now == .compact { sheet = false }
         }
+        .onChange(of: tabShown) { _, shown in
+            if shown {
+                caughtUp()
+            } else {
+                sheet = false
+            }
+        }
         .onChange(of: card) { _, _ in
             // Loaded for another size (the phone turned or unfolded).
             store.images.stopCachingImagesForAllAssets()
@@ -327,7 +335,8 @@ struct DeckView: View {
             Task { await refilter() }
         }
         .onChange(of: nav.deckCommand) { _, command in
-            guard let command else { return }
+            // Only the deck in sight: another may be open behind a tab.
+            guard let command, tabShown else { return }
             nav.deckCommand = nil
             switch command {
             case .shuffle: shuffle()
@@ -846,6 +855,27 @@ struct DeckView: View {
         }
     }
 
+    /// Back from another tab, where photos may have been kept or deleted:
+    /// the deck shows that, from the same place.
+    private func caughtUp() {
+        let ids = photos.map(\.localIdentifier)
+        var alive = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { asset, _, _ in
+            alive.insert(asset.localIdentifier)
+        }
+        if alive.count < photos.count {
+            let before = photos[..<min(index, photos.count)].filter { !alive.contains($0.localIdentifier) }.count
+            photos.removeAll { !alive.contains($0.localIdentifier) }
+            index = min(index - before, photos.count)
+            // Undo would bring back photos that are gone.
+            steps.removeAll()
+        }
+        for (id, now) in store.choices(photos) where choice(of: id) != now {
+            decided[id] = now
+        }
+        heat()
+    }
+
     /// Brings a photo still in the deck back on top.
     private func show(_ asset: PHAsset) {
         guard let i = photos.firstIndex(of: asset), i != index else { return }
@@ -1238,6 +1268,7 @@ private struct VideoCard: View {
     let asset: PHAsset
     let size: CGSize
     let target: CGSize
+    @Environment(\.tabShown) private var tabShown
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
     /// Silenced with the player's button: the next videos start silent too,
@@ -1266,7 +1297,10 @@ private struct VideoCard: View {
             player.isMuted = Self.muted
             looper = AVPlayerLooper(player: player, templateItem: item)
             self.player = player
-            player.play()
+            if tabShown { player.play() }
+        }
+        .onChange(of: tabShown) { _, shown in
+            if shown { player?.play() } else { player?.pause() }
         }
         .onDisappear {
             if let player { Self.muted = player.isMuted }

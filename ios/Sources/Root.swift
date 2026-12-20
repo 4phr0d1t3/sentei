@@ -120,6 +120,7 @@ struct RootView: View {
                         let shown = tab == nav.tab
                         TabPage(tab: tab)
                             .id(nav.builds[tab, default: 0])
+                            .environment(\.tabShown, shown)
                             .opacity(shown ? 1 : 0)
                             // At once: a fade showed both pages half
                             // transparent, which looked like the app dimming.
@@ -149,13 +150,17 @@ struct RootView: View {
         }
         .environment(nav)
         .onChange(of: nav.tab) { left, _ in
-            // What was decided in a month shows in the other tabs.
-            store.refresh()
+            // What was decided in a month shows in the other tabs, before
+            // they draw: animated, the marked photos would move in.
+            store.refresh(animated: false)
             // Once the switch has drawn, so building it again, hidden,
             // does not stutter the rail; not if the user came back already.
             Task {
                 try? await Task.sleep(for: .milliseconds(500))
-                if nav.tab != left {
+                // Not with a deck open: it stays as it was, to go on.
+                let deck = (left == .photos && !nav.photosPath.isEmpty)
+                    || (left == .collections && !nav.collectionsPath.isEmpty)
+                if nav.tab != left && !deck {
                     nav.builds[left, default: 0] += 1
                     if left == .settings { nav.settingsPath = [] }
                     if left == .photos { nav.photosPath = [] }
@@ -245,12 +250,26 @@ struct TabLayout: View {
             ForEach(Tab.allCases, id: \.self) { tab in
                 TabPage(tab: tab)
                     .id(nav.builds[tab, default: 0])
+                    .environment(\.tabShown, tab == nav.tab)
                     .tabItem { Label(tab.title, systemImage: tab.icon) }
                     // None at 0.
-                    .badge(tab == .marked ? store.marked.count : 0)
+                    .badge(tab == .marked ? store.markedCount : 0)
                     .tag(tab)
             }
         }
+    }
+}
+
+private struct TabShownKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// The page's tab is the one showing. A deck stays open behind another
+    /// tab: hidden, its video pauses.
+    var tabShown: Bool {
+        get { self[TabShownKey.self] }
+        set { self[TabShownKey.self] = newValue }
     }
 }
 
@@ -374,8 +393,8 @@ struct RailTabs: View {
                             .symbolVariant(tab == nav.tab ? .fill : .none)
                             .font(.title3)
                             .overlay(alignment: .topTrailing) {
-                                if tab == .marked && !store.marked.isEmpty {
-                                    CountBadge(count: store.marked.count)
+                                if tab == .marked && store.markedCount > 0 {
+                                    CountBadge(count: store.markedCount)
                                         .offset(x: 9, y: -7)
                                 }
                             }
@@ -446,7 +465,7 @@ struct RailTabs: View {
                 ForEach(tabs, id: \.self) { tab in
                     Button(tab.title) { nav.tab = tab }
                         .accessibilityAddTraits(tab == nav.tab ? .isSelected : [])
-                        .accessibilityValue(tab == .marked && !store.marked.isEmpty ? Text(store.marked.count, format: .number) : Text(verbatim: ""))
+                        .accessibilityValue(tab == .marked && store.markedCount > 0 ? Text(store.markedCount, format: .number) : Text(verbatim: ""))
                 }
             }
         }

@@ -5,10 +5,12 @@
 pub mod albums;
 pub mod key;
 pub mod marks;
+pub mod pairs;
 pub mod settings;
 mod store;
 
 pub use albums::Albums;
 pub use key::Key;
 pub use marks::{Decision, Marks};
+pub use pairs::Pairs;
 pub use settings::{Flag, Settings};

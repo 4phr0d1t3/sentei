@@ -4,9 +4,8 @@ import Vision
 
 /// Photos taken one after another that look almost the same: bursts,
 /// retakes. Vision compares each photo with the one taken just before it,
-/// on the iPhone, and only when they are close in time. What it found is
-/// remembered while the app runs, so after the first time only new pairs
-/// are compared.
+/// on the iPhone, and only when they are close in time. Each pair compared
+/// is saved (`pairs.sti`), so only new photos are compared again.
 final class Similar {
     static let shared = Similar()
 
@@ -15,15 +14,15 @@ final class Similar {
     /// Vision's distance between two photos below which they are alike.
     private static let alike: Float = 0.5
 
+    /// Where the pairs are saved: set when the app opens.
+    var library: Library?
     /// One search at a time.
     private let lock = NSLock()
-    /// Pairs compared ("earlier\nlater"): alike or not.
-    private var pairs: [String: Bool] = [:]
     private let readyLock = NSLock()
     private var searched = false
 
-    /// Searched once: from now on a search only compares new pairs, so it
-    /// is quick.
+    /// Searched once since the app opened: from now on a search only
+    /// compares new pairs, so it is quick.
     var ready: Bool {
         readyLock.lock()
         defer { readyLock.unlock() }
@@ -38,43 +37,61 @@ final class Similar {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         let found = PHAsset.fetchAssets(with: .image, options: options)
-        var assets: [PHAsset] = []
-        var previous: (asset: PHAsset, seen: VNFeaturePrintObservation?)?
-        var inGroup = false
+        // The photos, oldest first, and the pairs close in time: each one
+        // with the photo before it.
+        var photos: [PHAsset] = []
+        var pairs: [Int] = []
+        var previous: Date?
         found.enumerateObjects { asset, _, _ in
             guard !asset.mediaSubtypes.contains(.photoScreenshot), let date = asset.creationDate else {
                 previous = nil
-                inGroup = false
                 return
             }
-            var seen: VNFeaturePrintObservation?
-            var same = false
-            if let before = previous, let then = before.asset.creationDate, date.timeIntervalSince(then) <= Self.gap {
-                let key = before.asset.localIdentifier + "\n" + asset.localIdentifier
-                if let known = self.pairs[key] {
-                    same = known
-                } else {
-                    let a = before.seen ?? Self.features(of: before.asset)
-                    seen = Self.features(of: asset)
-                    var distance: Float = .infinity
-                    if let a, let b = seen { try? a.computeDistance(&distance, to: b) }
-                    same = distance < Self.alike
-                    self.pairs[key] = same
-                }
-            } else {
-                inGroup = false
-            }
-            if same {
-                if !inGroup, let before = previous { assets.append(before.asset) }
-                assets.append(asset)
-            }
-            inGroup = same
-            previous = (asset, seen)
+            if let previous, date.timeIntervalSince(previous) <= Self.gap { pairs.append(photos.count) }
+            photos.append(asset)
+            previous = date
         }
+        let keys = pairs.map { photos[$0 - 1].localIdentifier + "\n" + photos[$0].localIdentifier }
+        // nil: never compared.
+        let saved = library?.pairs(pairs: keys) ?? Data(count: keys.count)
+        var known: [Bool?] = saved.map { $0 == 0 ? nil : $0 == 1 }
+
+        // Only the new ones go through Vision; a photo's features serve its
+        // pair with the next one too.
+        var seen: (at: Int, features: VNFeaturePrintObservation?)?
+        func features(_ i: Int) -> VNFeaturePrintObservation? {
+            if let seen, seen.at == i { return seen.features }
+            let found = Self.features(of: photos[i])
+            seen = (i, found)
+            return found
+        }
+        var newKeys: [String] = []
+        var newAlike: [Bool] = []
+        for (n, i) in pairs.enumerated() where known[n] == nil {
+            let a = features(i - 1)
+            let b = features(i)
+            var distance: Float = .infinity
+            if let a, let b { try? a.computeDistance(&distance, to: b) }
+            let same = distance < Self.alike
+            known[n] = same
+            // Not saved when a photo had no copy on the iPhone: maybe later.
+            if a != nil && b != nil {
+                newKeys.append(keys[n])
+                newAlike.append(same)
+            }
+        }
+        if !newKeys.isEmpty { try? library?.setPairs(pairs: newKeys, alike: newAlike) }
+
+        // Groups: runs of photos joined by alike pairs.
+        var inGroup = Set<Int>()
+        for (n, i) in pairs.enumerated() where known[n] == true {
+            inGroup.insert(i - 1)
+            inGroup.insert(i)
+        }
+        let assets = inGroup.sorted(by: >).map { photos[$0] }
         readyLock.lock()
         searched = true
         readyLock.unlock()
-        assets.reverse()
         return (assets.map(\.localIdentifier), assets)
     }
 

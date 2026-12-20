@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{Datelike, Local, TimeZone};
-use sentei_core::{Albums, Decision, Flag, Key, Marks, Settings};
+use sentei_core::{Albums, Decision, Flag, Key, Marks, Pairs, Settings};
 
 use crate::error::Result;
 use crate::model::{Choice, Month, Photo, Prefs, Progress, Review};
@@ -20,6 +20,7 @@ struct State {
     marks: Marks,
     settings: Settings,
     albums: Albums,
+    pairs: Pairs,
     photos: Vec<Entry>,
     /// Where each photo is in `photos`.
     index: HashMap<Key, u32>,
@@ -53,6 +54,7 @@ impl Library {
                 marks: Marks::open(dir.join("marks.sti"))?,
                 settings: Settings::open(dir.join("settings.sti"))?,
                 albums: Albums::open(dir.join("albums.sti"))?,
+                pairs: Pairs::open(dir.join("pairs.sti"))?,
                 photos: Vec::new(),
                 index: HashMap::new(),
             }),
@@ -212,6 +214,41 @@ impl Library {
     /// Positions of the photos marked to delete.
     pub fn marked(&self) -> Vec<u32> {
         self.positions(|p| p.decision == Decision::Delete)
+    }
+
+    /// How many photos of the gallery are marked: cheap, for the tab's
+    /// number after each decision.
+    pub fn marked_count(&self) -> u32 {
+        let s = self.lock();
+        let count = s
+            .photos
+            .iter()
+            .filter(|p| p.decision == Decision::Delete)
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// For each pair of photos ("earlier\nlater"), whether they were found
+    /// alike: 0 never compared, 1 alike, 2 not.
+    pub fn pairs(&self, pairs: Vec<String>) -> Vec<u8> {
+        let s = self.lock();
+        pairs
+            .iter()
+            .map(|p| match s.pairs.get(Key::of(p)) {
+                None => 0,
+                Some(true) => 1,
+                Some(false) => 2,
+            })
+            .collect()
+    }
+
+    /// Saves pairs just compared, with one flush to disk.
+    ///
+    /// # Errors
+    /// I/O failures.
+    pub fn set_pairs(&self, pairs: Vec<String>, alike: Vec<bool>) -> Result<()> {
+        let found: Vec<(Key, bool)> = pairs.iter().map(|p| Key::of(p)).zip(alike).collect();
+        Ok(self.lock().pairs.set(&found)?)
     }
 
     /// Saves what the user decided about a photo; `Undecided` undoes it.

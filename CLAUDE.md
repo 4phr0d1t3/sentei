@@ -68,4 +68,4 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 1. Probar en el iPhone: fluidez con muchas fotos, fotos que solo están en iCloud, y el bloqueo mientras iOS pide confirmar.
 2. Ajustar con fotos reales la distancia de "Parecidas".
 3. Espacio liberado: PhotoKit no da el tamaño de los archivos con un API público; buscar cómo.
-4. Ver el ícono Liquid Glass en el iPhone y ajustarlo; textos de la App Store y publicación.
+4. Ver el ícono Liquid Glass en el iPhone y ajustarlo. Publicar: los textos de la tienda, la nota para el revisor y las propinas están en `appstore.md` (9 idiomas, con sus límites revisados); la política de privacidad es `PRIVACY.md` (su enlace de GitHub en la rama `S`). Faltan las capturas de 6.9" y crear la app y las propinas en App Store Connect.

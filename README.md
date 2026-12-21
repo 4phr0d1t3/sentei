@@ -7,10 +7,16 @@ Sentei is 剪定, pruning, and it sounds the same as 選定, choosing.
 ## Features
 
 - Your photos and videos by month, with how far each month's review is
-- Keep or mark with a swipe or a button, and undo
+- Collections: recent photos, favorites, screenshots, videos, long videos, Live Photos, portraits, and the photos in no album
+- Similar photos: bursts and retakes, found on the iPhone with Vision and shown together
+- Your albums, ordered by how you use them; add a photo with one tap, or take it out
+- Swipe right to keep, left to mark, up to leave it for later; undo anything
+- Pinch or double tap to look closer; videos, Live Photos and GIFs play as in Photos
 - The marked ones together before deleting: nothing is deleted until you confirm
 - Lock with Face ID, Touch ID or your passcode
-- 9 languages
+- 9 languages, dark mode, and the iPhone Duo's column
+
+[Privacy policy](PRIVACY.md): no data is collected; your photos never leave your iPhone.
 
 ## How it is built
 

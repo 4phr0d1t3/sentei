@@ -166,24 +166,29 @@ struct VideoBadge: View {
     let asset: PHAsset
 
     var body: some View {
-        Group {
-            if asset.mediaType == .video {
+        // Only for these: on a Group, the capsule would show empty on photos.
+        if asset.mediaType == .video {
+            capsule {
                 Label {
                     Text(Duration.seconds(asset.duration.rounded()).formatted(.time(pattern: .minuteSecond)))
                         .monospacedDigit()
                 } icon: {
                     Image(systemName: "play.fill")
                 }
-            } else if asset.isAnimated {
-                Text(verbatim: "GIF")
             }
+        } else if asset.isAnimated {
+            capsule { Text(verbatim: "GIF") }
         }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(.black.opacity(0.55), in: Capsule())
-        .padding(6)
+    }
+
+    private func capsule(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.55), in: Capsule())
+            .padding(6)
     }
 }
 
@@ -224,11 +229,11 @@ struct AnimatedImage: View {
 
     /// At most this much memory for one GIF's frames: the pages of the
     /// marked ones keep a few at once.
-    private static let budget: CGFloat = 32 * 1024 * 1024
+    nonisolated private static let budget: CGFloat = 32 * 1024 * 1024
 
     /// Every frame, no bigger than `side` (smaller if there are many), and
     /// how long the whole takes.
-    private static func frames(of data: Data, side: CGFloat) -> UIImage? {
+    nonisolated private static func frames(of data: Data, side: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
         guard count > 1 else { return nil }

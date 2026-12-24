@@ -18,8 +18,8 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 ## Estado
 
 - Rust: compila; pruebas, `clippy` y benchmarks pasan.
-- Swift: compila sin advertencias con Xcode 27.1 (workflow sin "upload", unos 5 minutos). **Todavía no se ha abierto en un iPhone**: falta probar todo el uso real.
-- TestFlight: firma y secretos listos; 1.0.0 (2) subida el 19 de diciembre de 2026.
+- Swift: compila sin advertencias con Xcode 27.1 (workflow sin "upload", unos 5 minutos).
+- App Store: 1.0 publicada el 22 de diciembre de 2026 como "Sentei Photos". `MARKETING_VERSION` sigue en 1.0.0: subirla antes del próximo despliegue.
 - El ícono (`ios/icon/sentei.svg`): tres cartas sobre crema, la verde (conservar) a la derecha, la roja (eliminar) a la izquierda y una gris en fila. `ios/AppIcon.icon` son sus capas para el Liquid Glass de iOS 26 (un `icon.json` escrito a mano, con colores `extended-srgb:` y no `srgb:` o Xcode no lo lee, y un SVG por capa, sin sombras ni bordes: los pone iOS). `AppIcon-1024.png` se exporta del SVG, en RGB sin transparencia.
 - Las traducciones nuevas (todas menos las que vienen de Tally) no las ha revisado un nativo.
 
@@ -68,4 +68,5 @@ App para limpiar la galería del iPhone: se desliza cada foto para conservarla o
 1. Probar en el iPhone: fluidez con muchas fotos, fotos que solo están en iCloud, y el bloqueo mientras iOS pide confirmar.
 2. Ajustar con fotos reales la distancia de "Parecidas".
 3. Espacio liberado: PhotoKit no da el tamaño de los archivos con un API público; buscar cómo.
-4. Ver el ícono Liquid Glass en el iPhone y ajustarlo. Publicar: los textos de la tienda, la nota para el revisor y las propinas están en `appstore.md` (9 idiomas, con sus límites revisados); la política de privacidad es `PRIVACY.md` (su enlace de GitHub en la rama `S`). Faltan las capturas de 6.9" y crear la app y las propinas en App Store Connect.
+4. Ver el ícono Liquid Glass en el iPhone y ajustarlo.
+5. ✅ Publicar la 1.0. Los textos de la tienda, la nota para el revisor y las propinas están en `appstore.md` (9 idiomas, con sus límites revisados); la política de privacidad es `PRIVACY.md` (su enlace de GitHub en la rama `S`).

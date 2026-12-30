@@ -164,6 +164,7 @@ fn collections_resets_and_prefs() {
     prefs.oldest_first = true;
     prefs.keep_on_album = false;
     prefs.hide_strip = true;
+    prefs.decide_buttons = true;
     prefs.last_year = 2026;
     prefs.last_month = 11;
     lib.set_prefs(prefs).unwrap();

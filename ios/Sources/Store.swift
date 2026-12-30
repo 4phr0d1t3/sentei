@@ -177,7 +177,7 @@ final class Store {
             if review != self.review { self.review = review }
         }
         if animated {
-            withAnimation(.snappy, update)
+            animate(.snappy, update)
         } else {
             update()
         }
@@ -308,7 +308,7 @@ final class Store {
                 }
                 let list = albums.map { PhotoSet.album($0.localIdentifier) }
                 DispatchQueue.main.async {
-                    withAnimation(.snappy) {
+                    animate(.snappy) {
                         self.collections = found
                         self.albumList = list
                     }
@@ -627,7 +627,7 @@ final class Store {
         run { try $0.setPrefs(prefs: new) }
         // What the order and filters show moves into place.
         let saved = library.prefs()
-        withAnimation(.snappy) { prefs = saved }
+        animate(.snappy) { prefs = saved }
     }
 
     func setLocked(_ on: Bool) {

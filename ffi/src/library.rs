@@ -333,6 +333,7 @@ impl Library {
             keep_on_album: !f(Flag::NoKeepOnAlbum),
             album_sheet: f(Flag::AlbumSheet),
             hide_strip: f(Flag::HideStrip),
+            decide_buttons: f(Flag::DecideButtons),
             last_year,
             last_month,
         }
@@ -354,6 +355,7 @@ impl Library {
             (Flag::NoKeepOnAlbum, !prefs.keep_on_album),
             (Flag::AlbumSheet, prefs.album_sheet),
             (Flag::HideStrip, prefs.hide_strip),
+            (Flag::DecideButtons, prefs.decide_buttons),
         ])?;
         if s.settings.last_month() != (prefs.last_year, prefs.last_month) {
             s.settings

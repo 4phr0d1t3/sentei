@@ -51,7 +51,7 @@ final class LockCover {
         else { return }
         let w = UIWindow(windowScene: scene)
         w.windowLevel = .alert + 1
-        let screen = LockScreen(ink: store.accent.ink) { [weak self] in self?.unlock() }
+        let screen = LockScreen { [weak self] in self?.unlock() }
             .tint(store.accent)
         w.rootViewController = UIHostingController(rootView: screen)
         w.isHidden = false
@@ -115,8 +115,6 @@ final class LockCover {
 
 /// What the cover shows: a lock and the button that asks again.
 private struct LockScreen: View {
-    /// What reads over the app's color.
-    let ink: Color
     let unlock: () -> Void
 
     var body: some View {
@@ -128,7 +126,6 @@ private struct LockScreen: View {
                 .font(.title2.bold())
             Button("Unlock", action: unlock)
                 .buttonStyle(.borderedProminent)
-                .foregroundStyle(ink)
                 .controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

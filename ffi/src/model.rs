@@ -86,8 +86,6 @@ pub struct Prefs {
     pub keep_on_album: bool,
     pub album_sheet: bool,
     pub hide_strip: bool,
-    /// The deck also has buttons to keep and to mark, besides swiping.
-    pub decide_buttons: bool,
     /// The month reviewed last; year 0 and month 0 none (or the photos
     /// without a date).
     pub last_year: i32,

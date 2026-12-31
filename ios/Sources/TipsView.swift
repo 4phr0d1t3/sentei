@@ -26,7 +26,7 @@ struct TipsView: View {
                 VStack(spacing: 12) {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 32))
-                        .foregroundStyle(Look.pink.ink)
+                        .foregroundStyle(.white)
                         .frame(width: 68, height: 68)
                         .background(Look.pink, in: Circle())
                     Text("Support Sentei")
@@ -85,13 +85,13 @@ struct TipsView: View {
                     .minimumScaleFactor(0.8)
                 Group {
                     if buying == product.id {
-                        ProgressView().tint(Look.pink.ink)
+                        ProgressView().tint(.white)
                     } else {
                         Text(product.displayPrice).monospacedDigit()
                     }
                 }
                 .font(.headline)
-                .foregroundStyle(Look.pink.ink)
+                .foregroundStyle(.white)
                 .frame(minWidth: 72, minHeight: 22)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)

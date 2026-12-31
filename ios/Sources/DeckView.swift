@@ -163,7 +163,7 @@ struct DeckView: View {
     }
 
     private func setAlbum(_ album: String, of asset: PHAsset, _ on: Bool) {
-        animate(.snappy) {
+        withAnimation(.snappy) {
             if on {
                 inAlbums[asset.localIdentifier, default: []].insert(album)
             } else {
@@ -214,7 +214,7 @@ struct DeckView: View {
             }
         }
         // Opening again (a reset, or the decided ones shown) fades in.
-        .animation(Motion.calm(.smooth), value: opened)
+        .animation(.smooth, value: opened)
         .padding(.bottom, sheet ? max(sheetHeight - bottomInset, 0) + 8 : 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -304,7 +304,7 @@ struct DeckView: View {
         }
         .onChange(of: topID, initial: true) { readMembership() }
         .onChange(of: index) { _, new in
-            if centered != new { animate(.snappy) { centered = new } }
+            if centered != new { withAnimation(.snappy) { centered = new } }
             zoom = 1
             pan = .zero
             heat()
@@ -391,7 +391,7 @@ struct DeckView: View {
             before = [:]
         }
         let next = here < old.count ? old[here...].lazy.compactMap { place[$0.localIdentifier] }.first : nil
-        withAnimation(Motion.fade(.snappy)) {
+        withAnimation(.snappy) {
             photos = list
             index = next ?? firstOpen(from: 0)
             centered = index
@@ -448,9 +448,7 @@ struct DeckView: View {
                         was: choice(slot.asset),
                         dim: dim(i))
                         // Pinched in, the one on top grows over the screen.
-                        .scaleEffect(top ? zoom * pinch : behind(i))
-                        // With Reduce Motion it fades instead of flying off.
-                        .opacity(Motion.reduced && i < index ? 0 : 1)
+                        .scaleEffect(top ? zoom * pinch : i > index + 1 ? 0.94 : i > index ? 0.97 : 1)
                         .rotationEffect(.degrees(top ? Double(drag.width / 24) : 0))
                         .offset(offset(slot, size: g.size))
                         .zIndex(Double(-i))
@@ -488,20 +486,13 @@ struct DeckView: View {
         return i == index + 1 ? 0.45 * (1 - away) : 0.45
     }
 
-    /// The ones behind the top, a little smaller; all the same with Reduce
-    /// Motion.
-    private func behind(_ i: Int) -> CGFloat {
-        if Motion.reduced || i <= index { return 1 }
-        return i == index + 1 ? 0.97 : 0.94
-    }
-
     /// The one on top follows the thumb; the one behind went where its
     /// decision sent it, or up if it was passed by.
     private func offset(_ slot: Slot, size: CGSize) -> CGSize {
         if slot.index == index {
             return CGSize(width: drag.width + pan.width + moving.width, height: drag.height + pan.height + moving.height)
         }
-        guard slot.index < index, !Motion.reduced else { return .zero }
+        guard slot.index < index else { return .zero }
         switch choice(slot.asset) {
         case .delete: return CGSize(width: -size.width * 1.6, height: 0)
         case .keep: return CGSize(width: size.width * 1.6, height: 0)
@@ -523,12 +514,12 @@ struct DeckView: View {
             }
             .onEnded { end in
                 if pinched {
-                    animate(.snappy) { drag = .zero }
+                    withAnimation(.snappy) { drag = .zero }
                     return
                 }
                 if zoomed {
                     let total = CGSize(width: pan.width + end.translation.width, height: pan.height + end.translation.height)
-                    animate(.snappy) {
+                    withAnimation(.snappy) {
                         moving = .zero
                         pan = clamped(total)
                     }
@@ -541,12 +532,12 @@ struct DeckView: View {
                     if canWait && (-y > Self.far || (-thrown.height > Self.far * 2.5 && y < 0)) {
                         later()
                     } else {
-                        animate(.snappy) { drag = .zero }
+                        withAnimation(.snappy) { drag = .zero }
                     }
                 } else if abs(x) > Self.far || (abs(thrown.width) > Self.far * 2.5 && x * thrown.width > 0) {
                     decide(x < 0 ? .delete : .keep)
                 } else {
-                    animate(.snappy) { drag = .zero }
+                    withAnimation(.snappy) { drag = .zero }
                 }
             }
     }
@@ -566,7 +557,7 @@ struct DeckView: View {
                 let new = min(max(zoom * value.magnification, 1), Self.maxZoom)
                 let final = new < 1.05 ? 1 : new
                 let moved = toward(value.startLocation, from: zoom, to: final)
-                animate(.snappy) {
+                withAnimation(.snappy) {
                     pinch = 1
                     moving = .zero
                     zoom = final
@@ -583,7 +574,7 @@ struct DeckView: View {
     /// A double tap zooms in where it was, or back to whole.
     private func zoomToggle(at point: CGPoint) {
         guard index < photos.count else { return }
-        animate(.snappy) {
+        withAnimation(.snappy) {
             if zoom > 1.01 {
                 zoom = 1
                 pan = .zero
@@ -617,39 +608,22 @@ struct DeckView: View {
     private static let maxZoom: CGFloat = 4
 
     /// Undo, favorite and albums, spread across; in landscape a column.
-    /// Keeping, marking and later are the swipes; the first two also have
-    /// buttons if so chosen, each on the side its swipe goes.
+    /// Keeping, marking and later are the swipes.
     @ViewBuilder
     private func controls(column: Bool) -> some View {
         if column {
             VStack(spacing: 16) {
-                if store.prefs.decideButtons {
-                    HStack(spacing: 12) {
-                        markButton
-                        keepButton
-                    }
-                }
                 favoriteAction(named: false)
                 albumsAction(named: false)
                 undoButton
             }
         } else {
             HStack(spacing: 0) {
-                if store.prefs.decideButtons { markButton.frame(maxWidth: .infinity) }
                 undoButton.frame(maxWidth: .infinity)
                 favoriteAction(named: true).frame(maxWidth: .infinity)
                 albumsAction(named: true).frame(maxWidth: .infinity)
-                if store.prefs.decideButtons { keepButton.frame(maxWidth: .infinity) }
             }
         }
-    }
-
-    private var markButton: some View {
-        RoundButton(systemImage: "trash", label: "Mark to delete", tint: Look.red) { decide(.delete) }
-    }
-
-    private var keepButton: some View {
-        RoundButton(systemImage: "checkmark", label: "Keep", tint: Look.green) { decide(.keep) }
     }
 
     private var undoButton: some View {
@@ -673,7 +647,7 @@ struct DeckView: View {
             if useSheet {
                 sheet.toggle()
             } else {
-                animate(.snappy) { showAlbums.toggle() }
+                withAnimation(.snappy) { showAlbums.toggle() }
             }
         }
     }
@@ -717,7 +691,7 @@ struct DeckView: View {
                 Text("\(index + 1) of \(photos.count)")
                     .monospacedDigit()
                 Button {
-                    animate(.snappy) { store.setPrefs { $0.hideStrip.toggle() } }
+                    withAnimation(.snappy) { store.setPrefs { $0.hideStrip.toggle() } }
                 } label: {
                     Image(systemName: showStrip ? "chevron.down" : "chevron.up")
                         .frame(width: 32, height: 28)
@@ -734,7 +708,7 @@ struct DeckView: View {
         let asset = photos[i]
         let mark = choice(asset)
         return Button {
-            animate(.snappy) { centered = i }
+            withAnimation(.snappy) { centered = i }
         } label: {
             PhotoImage(asset: asset, size: Self.thumb)
                 .id(asset.localIdentifier)
@@ -773,9 +747,7 @@ struct DeckView: View {
         swipeTip.invalidate(reason: .actionPerformed)
         store.decide(asset, choice)
         steps.append(.decided(asset, was: was, at: index, also: also))
-        // Back in its place at once, to fade there.
-        if Motion.reduced { drag = .zero }
-        withAnimation(Motion.fade(.snappy(duration: 0.3))) {
+        withAnimation(.snappy(duration: 0.3)) {
             decided[asset.localIdentifier] = choice
             index = firstOpen(from: index + 1)
             drag = .zero
@@ -789,7 +761,7 @@ struct DeckView: View {
     /// Takes a decided photo out of the deck, unless undone meanwhile.
     private func hide(_ asset: PHAsset) {
         guard decided[asset.localIdentifier] != nil, let i = photos.firstIndex(of: asset) else { return }
-        withAnimation(Motion.fade(.snappy)) {
+        withAnimation(.snappy) {
             photos.remove(at: i)
             if i < index { index -= 1 }
         }
@@ -801,11 +773,6 @@ struct DeckView: View {
         guard canWait else { return }
         let asset = photos[index]
         swipeTip.invalidate(reason: .actionPerformed)
-        if Motion.reduced {
-            drag = .zero
-            sendLast(asset)
-            return
-        }
         withAnimation(.snappy(duration: 0.2)) {
             drag = CGSize(width: drag.width, height: -card.height * 1.4)
         } completion: {
@@ -814,27 +781,22 @@ struct DeckView: View {
                 drag = .zero
                 return
             }
-            sendLast(asset)
+            let at = index
+            withAnimation(.snappy(duration: 0.3)) {
+                photos.append(photos.remove(at: at))
+                steps.append(.later(asset, at: at))
+                index = firstOpen(from: at)
+                drag = .zero
+            }
+            heat()
         }
-    }
-
-    /// The photo on top goes to the end, and the next one comes.
-    private func sendLast(_ asset: PHAsset) {
-        let at = index
-        withAnimation(Motion.fade(.snappy(duration: 0.3))) {
-            photos.append(photos.remove(at: at))
-            steps.append(.later(asset, at: at))
-            index = firstOpen(from: at)
-            drag = .zero
-        }
-        heat()
     }
 
     private func shuffle() {
         guard canWait else { return }
         let at = index
         let order = Array(photos[at...])
-        withAnimation(Motion.fade(.snappy(duration: 0.3))) {
+        withAnimation(.snappy(duration: 0.3)) {
             photos.replaceSubrange(at..., with: order.shuffled())
             steps.append(.shuffled(order, at: at))
             index = firstOpen(from: at)
@@ -857,7 +819,7 @@ struct DeckView: View {
             case .nothing: break
             }
             store.decide(asset, was)
-            withAnimation(Motion.fade(.snappy(duration: 0.3))) {
+            withAnimation(.snappy(duration: 0.3)) {
                 decided[id] = was == (before[id] ?? .undecided) ? nil : was
                 if let i = photos.firstIndex(of: asset) {
                     index = i
@@ -878,14 +840,14 @@ struct DeckView: View {
             show(asset)
         case .later(let asset, let at):
             guard let i = photos.lastIndex(of: asset) else { return }
-            withAnimation(Motion.fade(.snappy(duration: 0.3))) {
+            withAnimation(.snappy(duration: 0.3)) {
                 photos.insert(photos.remove(at: i), at: min(at, photos.count))
                 index = min(at, photos.count - 1)
             }
             heat()
         case .shuffled(let order, let at):
             guard at + order.count == photos.count else { return }
-            withAnimation(Motion.fade(.snappy(duration: 0.3))) {
+            withAnimation(.snappy(duration: 0.3)) {
                 photos.replaceSubrange(at..., with: order)
                 index = at
             }
@@ -917,7 +879,7 @@ struct DeckView: View {
     /// Brings a photo still in the deck back on top.
     private func show(_ asset: PHAsset) {
         guard let i = photos.firstIndex(of: asset), i != index else { return }
-        withAnimation(Motion.fade(.snappy(duration: 0.3))) { index = i }
+        withAnimation(.snappy(duration: 0.3)) { index = i }
     }
 
     /// Makes the photo on top a favorite, or not; a new favorite is kept if
@@ -983,7 +945,7 @@ struct DeckView: View {
         flashed = id
         Task {
             try? await Task.sleep(for: .milliseconds(900))
-            if flashed == id { animate { flashed = nil } }
+            if flashed == id { withAnimation { flashed = nil } }
         }
     }
 
@@ -1010,7 +972,7 @@ struct DeckView: View {
         return VStack(spacing: compact ? 12 : 20) {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: compact ? 48 : 76))
-                .foregroundStyle(Look.green)
+                .foregroundStyle(.green)
                 .accessibilityHidden(true)
             Group {
                 if case .month = source {
@@ -1025,10 +987,10 @@ struct DeckView: View {
             if keptHere + markedHere > 0 {
                 HStack(spacing: 20) {
                     Label { Text(verbatim: "\(keptHere)") } icon: { Image(systemName: "checkmark") }
-                        .foregroundStyle(Look.green)
+                        .foregroundStyle(.green)
                         .accessibilityLabel(Text("Kept: \(keptHere)"))
                     Label { Text(verbatim: "\(markedHere)") } icon: { Image(systemName: "trash") }
-                        .foregroundStyle(Look.red)
+                        .foregroundStyle(.red)
                         .accessibilityLabel(Text("Marked to delete: \(markedHere)"))
                 }
                 .font(.title2.weight(.semibold))
@@ -1039,12 +1001,11 @@ struct DeckView: View {
                 if let next {
                     Button("Next month") { nav.photosPath = [next] }
                         .buttonStyle(.borderedProminent)
-                        .foregroundStyle(store.accent.ink)
                 }
                 if markedHere > 0 {
                     let marked = Button("See the marked ones") { nav.tab = .marked }
                     if next == nil {
-                        marked.buttonStyle(.borderedProminent).foregroundStyle(store.accent.ink)
+                        marked.buttonStyle(.borderedProminent)
                     } else {
                         marked.buttonStyle(.bordered)
                     }
@@ -1110,7 +1071,7 @@ private struct DeckTitle: View {
 
     var body: some View {
         let bar = ProgressView(value: part)
-            .tint(Look.green)
+            .tint(.green)
             .frame(width: 28)
         Group {
             if vertical == .compact {
@@ -1205,7 +1166,7 @@ private struct PhotoCard: View {
     var dim: Double = 0
 
     /// Red marks, green keeps; waiting decides nothing, so gray.
-    private var tint: Color { rise > 0 ? Color(uiColor: .systemGray) : lean < 0 ? Look.red : Look.green }
+    private var tint: Color { rise > 0 ? Color(uiColor: .systemGray) : lean < 0 ? .red : .green }
     private var glyph: String { rise > 0 ? "clock" : lean < 0 ? "trash" : "checkmark" }
     private var strength: CGFloat { min(max(abs(lean), rise), 1) }
 
@@ -1240,7 +1201,7 @@ private struct PhotoCard: View {
         }
         .overlay {
             Glyph(name: glyph, size: 88)
-                .foregroundStyle(tint.ink)
+                .foregroundStyle(.white)
                 .frame(width: 88, height: 88)
                 .background(tint, in: Circle())
                 .opacity(strength)
@@ -1295,10 +1256,10 @@ private struct DecidedTag: View {
             }
         }
         .font(.caption.weight(.semibold))
-        .foregroundStyle(kept ? Look.green.ink : Look.red.ink)
+        .foregroundStyle(.white)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(kept ? Look.green : Look.red, in: Capsule())
+        .background(kept ? Color.green : Color.red, in: Capsule())
         .padding(10)
     }
 }
@@ -1563,14 +1524,6 @@ struct DeckSettingsSections: View {
             Text("The photo is kept and the next one comes.")
         }
         .tint(store.accent)
-        Section {
-            Toggle(isOn: bind(\.decideButtons)) {
-                Label("Buttons to keep and mark", systemImage: "hand.tap")
-            }
-        } footer: {
-            Text("To decide without swiping. Swiping still works.")
-        }
-        .tint(store.accent)
         Section("Choosing an album") {
             Picker("Choosing an album", selection: bind(\.albumSheet)) {
                 choice("Row", detail: "Under the photo", symbol: "rectangle.bottomhalf.inset.filled").tag(false)
@@ -1638,7 +1591,7 @@ private struct AlbumStrip: View {
                     // In it: filled, as a chosen one.
                     Group {
                         if done {
-                            button.buttonStyle(.borderedProminent).foregroundStyle(store.accent.ink)
+                            button.buttonStyle(.borderedProminent)
                         } else {
                             button
                         }

@@ -98,7 +98,6 @@ final class Nav {
 
 struct RootView: View {
     @Environment(Store.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var nav = Nav()
     @State private var railWidth: CGFloat = 0
     /// The column's width the last time the system gave one: what Split
@@ -181,7 +180,6 @@ struct RootView: View {
             }
         }
         .modifier(ErrorAlert())
-        .onChange(of: reduceMotion, initial: true) { _, on in Motion.reduced = on }
         .sheet(item: $nav.sheet) { sheet in
             SheetView(sheet: sheet)
                 .safeAreaPadding(.leading, nav.reserved)
@@ -335,7 +333,7 @@ struct Rail: View {
             }
             // Not over one photo open big: it deletes them all.
             if nav.tab == .marked && nav.markedPath.isEmpty && !store.marked.isEmpty {
-                RoundButton(systemImage: "trash", label: "Delete", tint: Look.red) { store.deleteMarked() }
+                RoundButton(systemImage: "trash", label: "Delete", tint: .red) { store.deleteMarked() }
             }
             Spacer(minLength: 0)
             RailTabs()
@@ -343,10 +341,10 @@ struct Rail: View {
         // From the screen's edges.
         .padding(.top, top)
         .padding(.bottom, 38)
-        .animation(Motion.calm(.default), value: nav.canGoBack)
+        .animation(.default, value: nav.canGoBack)
         // The page's own buttons, as it changes.
-        .animation(Motion.calm(.default), value: nav.tab)
-        .animation(Motion.calm(.default), value: nav.deckOpen)
+        .animation(.default, value: nav.tab)
+        .animation(.default, value: nav.deckOpen)
     }
 }
 
@@ -428,18 +426,18 @@ struct RailTabs: View {
                 .onChanged { drag in
                     if !pressing {
                         ticks += 1
-                        animate(spring) { pressing = true }
+                        withAnimation(spring) { pressing = true }
                         hold = Task {
                             try? await Task.sleep(for: .milliseconds(800))
                             if !Task.isCancelled && pressing {
-                                animate(spring) { showLabels = true }
+                                withAnimation(spring) { showLabels = true }
                             }
                         }
                     }
                     let under = tab(at: drag.location.y)
                     if under != hovered {
                         if hovered != nil { ticks += 1 }
-                        animate(spring) { hovered = under }
+                        withAnimation(spring) { hovered = under }
                     }
                 }
                 .onEnded { drag in
@@ -450,7 +448,7 @@ struct RailTabs: View {
                     var now = Transaction()
                     now.disablesAnimations = true
                     withTransaction(now) { nav.tab = picked }
-                    animate(spring) {
+                    withAnimation(spring) {
                         pressing = false
                         hovered = nil
                         showLabels = false
@@ -512,7 +510,7 @@ struct RoundButton: View {
 
     let systemImage: String
     let label: LocalizedStringKey
-    /// Filled with this color, its icon white or black: green saves, red removes.
+    /// Filled with this color and a white icon: green saves, red removes.
     var tint: Color?
     /// The system's by default; bigger for what is done most.
     var size: CGFloat = RoundButton.size
@@ -521,7 +519,7 @@ struct RoundButton: View {
     var body: some View {
         Button(action: action) {
             Glyph(name: systemImage, size: size)
-                .foregroundStyle(tint?.ink ?? Color.primary)
+                .foregroundStyle(tint == nil ? Color.primary : Color.white)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
         }

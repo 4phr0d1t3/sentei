@@ -138,7 +138,6 @@ struct MonthsView: View {
         } actions: {
             Button("Continue") { store.requestAccess() }
                 .buttonStyle(.borderedProminent)
-                .foregroundStyle(store.accent.ink)
                 .controlSize(.large)
         }
     }
@@ -153,7 +152,6 @@ struct MonthsView: View {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
             .buttonStyle(.borderedProminent)
-            .foregroundStyle(store.accent.ink)
             .controlSize(.large)
         }
     }

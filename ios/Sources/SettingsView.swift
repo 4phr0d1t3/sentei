@@ -71,7 +71,7 @@ struct SettingsView: View {
                                 .monospacedDigit()
                         } label: {
                             Label("Reset all progress", systemImage: "arrow.counterclockwise")
-                                .foregroundStyle(Look.red)
+                                .foregroundStyle(.red)
                         }
                     }
                     .disabled(store.review.decided == 0)
@@ -181,12 +181,10 @@ struct AccentGrid: View {
                 .overlay {
                     if store.accentIndex == accent {
                         Glyph(name: "checkmark", size: Self.size)
-                            .foregroundStyle(color.ink)
+                            .foregroundStyle(.white)
                     }
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: color.spoken))
-        .accessibilityAddTraits(store.accentIndex == accent ? .isSelected : [])
     }
 }

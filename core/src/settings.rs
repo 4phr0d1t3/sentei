@@ -12,8 +12,7 @@
 //! | 16..20| last year  | i32, of the month reviewed last (0 none)          |
 //! | 20    | last month | u8, 1 to 12 (0 the photos without a date)         |
 //! | 21    | flag       | u8, 1 on: [`Flag::HideStrip`]                     |
-//! | 22    | flag       | u8, 1 on: [`Flag::DecideButtons`]                 |
-//! | 23..32| reserved   | zero                                              |
+//! | 22..32| reserved   | zero                                              |
 //!
 //! New fields go in reserved bytes, with 0 as their default.
 
@@ -51,8 +50,6 @@ pub enum Flag {
     AlbumSheet = 15,
     /// The deck's strip of photos is hidden.
     HideStrip = 21,
-    /// The deck also has buttons to keep and to mark.
-    DecideButtons = 22,
 }
 
 /// `accent` for the user's own color.
@@ -204,13 +201,12 @@ mod tests {
             (Flag::OldestFirst, true),
             (Flag::AlbumSheet, true),
             (Flag::HideStrip, true),
-            (Flag::DecideButtons, true),
         ])
         .unwrap();
         s.set_last_month(2026, 12).unwrap();
         let s = Settings::open(&path).unwrap();
         assert!(s.flag(Flag::OldestFirst) && s.flag(Flag::AlbumSheet) && s.flag(Flag::HideStrip));
-        assert!(s.flag(Flag::DecideButtons) && !s.flag(Flag::HideDone));
+        assert!(!s.flag(Flag::HideDone));
         assert_eq!(
             (s.last_month(), s.deleted(), s.locked()),
             ((2026, 12), u32::MAX, true)

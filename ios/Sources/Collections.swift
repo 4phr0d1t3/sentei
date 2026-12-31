@@ -319,7 +319,7 @@ struct CoverCard: View {
                 if resume {
                     Text("Continue")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(store.accent.ink)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 3)
                         .background(store.accent, in: Capsule())
@@ -349,7 +349,7 @@ struct AlbumRow: View {
                 Group {
                     if left == 0 {
                         Label("Reviewed", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(Look.green)
+                            .foregroundStyle(.green)
                     } else {
                         Text("\(left) to review")
                             .foregroundStyle(.secondary)

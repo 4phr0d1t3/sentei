@@ -25,7 +25,7 @@ struct MarkedView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button("Keep", systemImage: "checkmark") {
-                                    animate { store.keep(asset) }
+                                    withAnimation { store.keep(asset) }
                                 }
                             } preview: {
                                 // Passed on: the preview is shown outside
@@ -61,7 +61,7 @@ struct MarkedView: View {
                     ToolbarItem(placement: .primaryAction) {
                         Button("Delete \(store.marked.count)") { store.deleteMarked() }
                             .buttonStyle(.borderedProminent)
-                            .tint(Look.red)
+                            .tint(.red)
                     }
                 }
             }
@@ -123,7 +123,7 @@ struct MarkedPhotoView: View {
                 }
             }
             .padding(.top, 8)
-            RoundButton(systemImage: "checkmark", label: "Keep", tint: Look.green) { keep() }
+            RoundButton(systemImage: "checkmark", label: "Keep", tint: .green) { keep() }
         }
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,7 +172,7 @@ struct MarkedPhotoView: View {
         guard let i = marked.firstIndex(where: { $0.localIdentifier == shown }) else { return }
         let next = i + 1 < marked.count ? marked[i + 1] : i > 0 ? marked[i - 1] : nil
         if let next {
-            animate { shown = next.localIdentifier }
+            withAnimation { shown = next.localIdentifier }
         } else {
             nav.back()
         }
